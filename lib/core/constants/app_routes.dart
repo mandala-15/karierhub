@@ -10,8 +10,11 @@ class AppRoutes {
   static const String applicantApplications = '/applicant/applications';
   static const String applicantProfile = '/applicant/profile';
 
-  // HRD & Super Admin routes
+  // HRD Tenant portal routes
   static const String hrdDashboard = '/hrd/dashboard';
+  static const String hrdApplicants = '/hrd/applicants';
   static const String hrdPending = '/hrd/pending';
+
+  // Super Admin routes
   static const String adminDashboard = '/admin/dashboard';
 }

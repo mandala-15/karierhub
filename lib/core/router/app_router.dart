@@ -12,7 +12,9 @@ import 'package:karierhub/features/auth/presentation/pages/hrd_pending_page.dart
 import 'package:karierhub/features/auth/presentation/pages/login_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/register_page.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
+import 'package:karierhub/features/hrd/presentation/pages/hrd_applicants_page.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_dashboard_page.dart';
+import 'package:karierhub/features/hrd/presentation/widgets/hrd_shell_scaffold.dart';
 import 'package:karierhub/features/super_admin/presentation/pages/super_admin_dashboard_page.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -130,10 +132,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
-      GoRoute(
-        path: AppRoutes.hrdDashboard,
-        name: 'hrdDashboard',
-        builder: (context, state) => const HrdDashboardPage(),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            HrdShellScaffold(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.hrdDashboard,
+                name: 'hrdDashboard',
+                builder: (context, state) => const HrdDashboardPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.hrdApplicants,
+                name: 'hrdApplicants',
+                builder: (context, state) => const HrdApplicantsPage(),
+              ),
+            ],
+          ),
+        ],
       ),
       GoRoute(
         path: AppRoutes.hrdPending,

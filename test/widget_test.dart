@@ -17,6 +17,10 @@ import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
+import 'package:karierhub/features/hrd/data/hrd_repository.dart';
+import 'package:karierhub/features/hrd/domain/hrd_applicant_item.dart';
+import 'package:karierhub/features/hrd/domain/hrd_job.dart';
+import 'package:karierhub/features/hrd/providers/hrd_providers.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeAuthRepository extends AuthRepository {
@@ -100,6 +104,45 @@ class _StubApplicantProfileNotifier extends ApplicantProfileNotifier {
 
   @override
   Future<ApplicantProfile?> build() async => _profile;
+}
+
+class _FakeHrdRepository extends HrdRepository {
+  _FakeHrdRepository({
+    required List<HrdJob> jobs,
+    required List<HrdApplicantItem> applicants,
+  })  : _jobs = List<HrdJob>.from(jobs),
+        _applicants = List<HrdApplicantItem>.from(applicants),
+        super(null);
+
+  final List<HrdJob> _jobs;
+  final List<HrdApplicantItem> _applicants;
+
+  @override
+  Future<List<HrdJob>> fetchCompanyJobs(String perusahaanId) async =>
+      List<HrdJob>.from(_jobs);
+
+  @override
+  Future<List<HrdApplicantItem>> fetchCompanyApplicants(
+    String perusahaanId,
+  ) async =>
+      List<HrdApplicantItem>.from(_applicants);
+
+  @override
+  Future<HrdCandidateDetails> fetchCandidateDetails(String pelamarId) async =>
+      const HrdCandidateDetails(
+        educations: [],
+        experiences: [],
+        skills: [],
+      );
+
+  @override
+  Future<String> updateApplicationStatus({
+    required String idLamaran,
+    required ApplicationStatus newStatus,
+    DateTime? jadwalWawancara,
+    String? catatan,
+  }) async =>
+      newStatus.dbValue;
 }
 
 void main() {
@@ -553,6 +596,144 @@ void main() {
       await tester.tap(find.text('Profil & CV').first);
       await tester.pumpAndSettle();
       expect(find.text('Biodata Pelamar'), findsOneWidget);
+    });
+  });
+
+  group('HRD module (Stage 4)', () {
+    test('HrdJob composes and extracts salary range cleanly', () {
+      final composed = HrdJob.composeDescription(
+        description: 'Membangun aplikasi enterprise.',
+        salaryRange: 'Rp 9.000.000 - Rp 13.000.000',
+      );
+      final job = HrdJob(
+        idLowongan: 'j-1',
+        perusahaanId: 'p-1',
+        judul: 'Backend Engineer',
+        deskripsi: composed,
+        kualifikasi: 'Node.js & PostgreSQL',
+        jenisPekerjaan: 'Full-time',
+        lokasi: 'Jakarta',
+        status: JobVacancyStatus.active,
+        rawStatus: 'aktif',
+      );
+
+      expect(job.salaryRange, 'Rp 9.000.000 - Rp 13.000.000');
+      expect(job.cleanDescription, 'Membangun aplikasi enterprise.');
+    });
+
+    test('buildApplicantsCsv exports headers and candidate data via csv package', () {
+      final items = [
+        HrdApplicantItem(
+          idLamaran: 'lam-1',
+          pelamarId: 'pel-1',
+          lowonganId: 'j-1',
+          jobTitle: 'Flutter Developer',
+          jobLocation: 'Jakarta',
+          jobType: 'Full-time',
+          candidateName: 'Budi Santoso',
+          candidatePhone: '081234567890',
+          candidateCvUrl: 'https://example.com/cv.pdf',
+          status: ApplicationStatus.interview,
+          rawStatus: 'interview',
+          waktuDiajukan: DateTime(2026, 12, 10),
+        ),
+      ];
+
+      final csvOutput = buildApplicantsCsv(items);
+      expect(csvOutput, contains('Nama Pelamar'));
+      expect(csvOutput, contains('Budi Santoso'));
+      expect(csvOutput, contains('Flutter Developer'));
+      expect(csvOutput, contains('Interview'));
+      expect(csvOutput, contains('https://example.com/cv.pdf'));
+    });
+
+    testWidgets('HRD desktop layout (>=1280px) renders jobs, pipeline, and CSV export cleanly', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final fakeJobs = [
+        HrdJob(
+          idLowongan: 'job-hrd-1',
+          perusahaanId: 'comp-1',
+          judul: 'Mobile Engineer',
+          deskripsi: HrdJob.composeDescription(
+            description: 'Pengembangan aplikasi KarierHub.',
+            salaryRange: 'Rp 10.000.000 - Rp 14.000.000',
+          ),
+          kualifikasi: 'Pengalaman Flutter & Riverpod.',
+          jenisPekerjaan: 'Full-time',
+          lokasi: 'Jakarta',
+          status: JobVacancyStatus.active,
+          rawStatus: 'aktif',
+          applicantCount: 1,
+          dibuatPada: DateTime(2026, 12, 10),
+        ),
+      ];
+
+      final fakeApplicants = [
+        HrdApplicantItem(
+          idLamaran: 'lam-hrd-1',
+          pelamarId: 'pel-1',
+          lowonganId: 'job-hrd-1',
+          jobTitle: 'Mobile Engineer',
+          jobLocation: 'Jakarta',
+          jobType: 'Full-time',
+          candidateName: 'Ani Wijaya',
+          candidatePhone: '081299998888',
+          candidateCvUrl: 'https://example.com/ani_cv.pdf',
+          status: ApplicationStatus.submitted,
+          rawStatus: 'diajukan',
+          waktuDiajukan: DateTime(2026, 12, 10),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(
+              _FakeAuthRepository(
+                loginResult: const AuthUser(
+                  id: 'u-hrd',
+                  email: 'hrd@nusantara.co.id',
+                  role: UserRole.hrd,
+                  fullName: 'Siti HRD',
+                  companyId: 'comp-1',
+                  companyName: 'PT Nusantara Digital',
+                  companyStatus: CompanyStatus.active,
+                ),
+              ),
+            ),
+            hrdRepositoryProvider.overrideWithValue(
+              _FakeHrdRepository(jobs: fakeJobs, applicants: fakeApplicants),
+            ),
+          ],
+          child: const KarierHubApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'hrd@nusantara.co.id',
+      );
+      await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
+      await tester.tap(find.text('Masuk'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.text('Mobile Engineer'), findsOneWidget);
+      expect(find.text('Tambah Lowongan Baru'), findsOneWidget);
+
+      await tester.tap(find.text('Kandidat & Pipeline').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ani Wijaya'), findsOneWidget);
+      expect(find.text('Ekspor CSV (1)'), findsOneWidget);
+      expect(find.text('Buka CV'), findsOneWidget);
     });
   });
 }
