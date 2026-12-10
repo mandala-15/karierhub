@@ -1,3 +1,4 @@
+import 'package:karierhub/core/constants/supabase_tables.dart';
 import 'package:karierhub/features/auth/data/auth_exception.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
@@ -16,15 +17,11 @@ class AuthRegistrationOutcome {
 }
 
 /// Repository handling Supabase Auth and profile/tenant table operations
-/// (`pengguna`, `pelamar`, `perusahaan`).
+/// (`pengguna`, `pelamar`, `perusahaan`) using exact schema column names.
 class AuthRepository {
   const AuthRepository(this._client);
 
   final SupabaseClient? _client;
-
-  static const String _penggunaTable = 'pengguna';
-  static const String _pelamarTable = 'pelamar';
-  static const String _perusahaanTable = 'perusahaan';
 
   /// Emits Supabase authentication session lifecycle events.
   Stream<AuthState> get onAuthStateChange =>
@@ -49,7 +46,7 @@ class AuthRepository {
   }
 
   /// Signs in with email & password, fetches `peran` from `pengguna`, and
-  /// for HRD users also fetches `status_verifikasi` from `perusahaan`.
+  /// loads role-specific details from `pelamar` or `perusahaan` (`status`).
   Future<AuthUser> loginWithEmail({
     required String email,
     required String password,
@@ -73,7 +70,7 @@ class AuthRepository {
   }
 
   /// Registers a new Applicant (`pelamar`) in Supabase Auth, `pengguna`,
-  /// and `pelamar`.
+  /// and `pelamar` (`nama_lengkap`, `telepon`).
   Future<AuthRegistrationOutcome> registerPelamar({
     required String namaLengkap,
     required String email,
@@ -90,9 +87,9 @@ class AuthRepository {
         email: trimmedEmail,
         password: password,
         data: {
-          'peran': UserRole.applicant.dbValue,
-          'nama_lengkap': trimmedName,
-          'no_hp': trimmedPhone,
+          PenggunaColumns.peran: UserRole.applicant.dbValue,
+          PelamarColumns.namaLengkap: trimmedName,
+          PelamarColumns.telepon: trimmedPhone,
         },
       );
 
@@ -103,24 +100,36 @@ class AuthRepository {
         );
       }
 
-      await client.from(_penggunaTable).upsert({
-        'id': user.id,
-        'email': trimmedEmail,
-        'nama_lengkap': trimmedName,
-        'peran': UserRole.applicant.dbValue,
-      });
+      await _insertPenggunaIfMissing(
+        client: client,
+        penggunaId: user.id,
+        email: trimmedEmail,
+        role: UserRole.applicant,
+      );
 
-      await client.from(_pelamarTable).upsert({
-        'pengguna_id': user.id,
-        'nama_lengkap': trimmedName,
-        'no_hp': trimmedPhone,
-      });
+      final pelamarPayload = {
+        PelamarColumns.penggunaId: user.id,
+        PelamarColumns.namaLengkap: trimmedName,
+        PelamarColumns.telepon: trimmedPhone,
+      };
+
+      final pelamarRow = await _insertOrUpdateByPenggunaId(
+        client: client,
+        table: SupabaseTables.pelamar,
+        penggunaId: user.id,
+        payload: pelamarPayload,
+        selectColumns:
+            '${PelamarColumns.idPelamar}, ${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}',
+      );
 
       final authUser = AuthUser(
         id: user.id,
         email: trimmedEmail,
         role: UserRole.applicant,
+        isActive: true,
         fullName: trimmedName,
+        pelamarId: pelamarRow?[PelamarColumns.idPelamar]?.toString(),
+        phone: trimmedPhone,
       );
 
       return AuthRegistrationOutcome(
@@ -133,7 +142,7 @@ class AuthRepository {
   }
 
   /// Registers a new Company HRD (`hrd`) in Supabase Auth, `pengguna`,
-  /// and `perusahaan` with initial status `pending`.
+  /// and `perusahaan` (`nama_perusahaan`, `industri`, `status: 'pending'`).
   Future<AuthRegistrationOutcome> registerPerusahaan({
     required String namaPerusahaan,
     required String bidangIndustri,
@@ -152,10 +161,10 @@ class AuthRepository {
         email: trimmedEmail,
         password: password,
         data: {
-          'peran': UserRole.hrd.dbValue,
-          'nama_lengkap': trimmedPic,
-          'nama_perusahaan': trimmedCompany,
-          'bidang_industri': trimmedIndustry,
+          PenggunaColumns.peran: UserRole.hrd.dbValue,
+          'nama_pic_hrd': trimmedPic,
+          PerusahaanColumns.namaPerusahaan: trimmedCompany,
+          PerusahaanColumns.industri: trimmedIndustry,
         },
       );
 
@@ -166,35 +175,38 @@ class AuthRepository {
         );
       }
 
-      await client.from(_penggunaTable).upsert({
-        'id': user.id,
-        'email': trimmedEmail,
-        'nama_lengkap': trimmedPic,
-        'peran': UserRole.hrd.dbValue,
-      });
+      await _insertPenggunaIfMissing(
+        client: client,
+        penggunaId: user.id,
+        email: trimmedEmail,
+        role: UserRole.hrd,
+      );
 
-      final companyRow = await client
-          .from(_perusahaanTable)
-          .insert({
-            'pengguna_id': user.id,
-            'nama_perusahaan': trimmedCompany,
-            'bidang_industri': trimmedIndustry,
-            'nama_pic': trimmedPic,
-            'email_kerja': trimmedEmail,
-            'status_verifikasi': CompanyStatus.pending.dbValue,
-          })
-          .select()
-          .maybeSingle();
+      final companyPayload = {
+        PerusahaanColumns.penggunaId: user.id,
+        PerusahaanColumns.namaPerusahaan: trimmedCompany,
+        PerusahaanColumns.industri: trimmedIndustry,
+        PerusahaanColumns.status: CompanyStatus.pending.dbValue,
+      };
 
-      final companyId = companyRow?['id']?.toString();
+      final companyRow = await _insertOrUpdateByPenggunaId(
+        client: client,
+        table: SupabaseTables.perusahaan,
+        penggunaId: user.id,
+        payload: companyPayload,
+        selectColumns:
+            '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.status}',
+      );
 
       final authUser = AuthUser(
         id: user.id,
         email: trimmedEmail,
         role: UserRole.hrd,
+        isActive: true,
         fullName: trimmedPic,
-        companyId: companyId,
+        companyId: companyRow?[PerusahaanColumns.perusahaanId]?.toString(),
         companyName: trimmedCompany,
+        companyIndustry: trimmedIndustry,
         companyStatus: CompanyStatus.pending,
       );
 
@@ -229,11 +241,61 @@ class AuthRepository {
     return client;
   }
 
+  Future<void> _insertPenggunaIfMissing({
+    required SupabaseClient client,
+    required String penggunaId,
+    required String email,
+    required UserRole role,
+  }) async {
+    try {
+      await client.from(SupabaseTables.pengguna).insert({
+        PenggunaColumns.penggunaId: penggunaId,
+        PenggunaColumns.email: email,
+        PenggunaColumns.peran: role.dbValue,
+        PenggunaColumns.statusAktif: true,
+      });
+    } on PostgrestException catch (error) {
+      // Ignore duplicate key if pengguna row already exists for this user.
+      if (error.code != '23505') rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _insertOrUpdateByPenggunaId({
+    required SupabaseClient client,
+    required String table,
+    required String penggunaId,
+    required Map<String, dynamic> payload,
+    required String selectColumns,
+  }) async {
+    try {
+      return await client
+          .from(table)
+          .insert(payload)
+          .select(selectColumns)
+          .maybeSingle();
+    } on PostgrestException catch (error) {
+      // If a DB trigger already created the row for this pengguna_id, update it.
+      if (error.code == '23505') {
+        final updatePayload = Map<String, dynamic>.from(payload)
+          ..remove(PenggunaColumns.penggunaId);
+        return await client
+            .from(table)
+            .update(updatePayload)
+            .eq(PenggunaColumns.penggunaId, penggunaId)
+            .select(selectColumns)
+            .maybeSingle();
+      }
+      rethrow;
+    }
+  }
+
   Future<AuthUser> _fetchUserProfile(SupabaseClient client, User user) async {
     final penggunaRow = await client
-        .from(_penggunaTable)
-        .select()
-        .eq('id', user.id)
+        .from(SupabaseTables.pengguna)
+        .select(
+          '${PenggunaColumns.penggunaId}, ${PenggunaColumns.email}, ${PenggunaColumns.peran}, ${PenggunaColumns.statusAktif}',
+        )
+        .eq(PenggunaColumns.penggunaId, user.id)
         .maybeSingle();
 
     if (penggunaRow == null) {
@@ -242,78 +304,73 @@ class AuthRepository {
       );
     }
 
-    final role = UserRole.fromDbValue(penggunaRow['peran'] as String?);
-    final fullName = (penggunaRow['nama_lengkap'] ??
-            penggunaRow['nama'] ??
-            user.userMetadata?['nama_lengkap'])
-        ?.toString();
+    final isActive = (penggunaRow[PenggunaColumns.statusAktif] as bool?) ?? true;
+    if (!isActive) {
+      await client.auth.signOut();
+      throw const AppAuthException(
+        'Akun Anda sedang dinonaktifkan. Silakan hubungi Super Admin.',
+      );
+    }
 
+    final role = UserRole.fromDbValue(
+      penggunaRow[PenggunaColumns.peran]?.toString(),
+    );
+
+    String? fullName = (user.userMetadata?['nama_lengkap'] ??
+            user.userMetadata?['nama_pic_hrd'])
+        ?.toString();
+    String? pelamarId;
+    String? phone;
     String? companyId;
     String? companyName;
+    String? companyIndustry;
     CompanyStatus? companyStatus;
 
-    if (role == UserRole.hrd) {
-      final companyRow = await _fetchCompanyRowForHrd(
-        client: client,
-        userId: user.id,
-        penggunaRow: penggunaRow,
+    if (role == UserRole.applicant) {
+      final pelamarRow = await client
+          .from(SupabaseTables.pelamar)
+          .select(
+            '${PelamarColumns.idPelamar}, ${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}',
+          )
+          .eq(PelamarColumns.penggunaId, user.id)
+          .maybeSingle();
+
+      pelamarId = pelamarRow?[PelamarColumns.idPelamar]?.toString();
+      fullName = pelamarRow?[PelamarColumns.namaLengkap]?.toString() ?? fullName;
+      phone = pelamarRow?[PelamarColumns.telepon]?.toString();
+    } else if (role == UserRole.hrd) {
+      final companyRow = await client
+          .from(SupabaseTables.perusahaan)
+          .select(
+            '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.status}',
+          )
+          .eq(PerusahaanColumns.penggunaId, user.id)
+          .maybeSingle();
+
+      companyId = companyRow?[PerusahaanColumns.perusahaanId]?.toString();
+      companyName = companyRow?[PerusahaanColumns.namaPerusahaan]?.toString() ??
+          user.userMetadata?[PerusahaanColumns.namaPerusahaan]?.toString();
+      companyIndustry = companyRow?[PerusahaanColumns.industri]?.toString() ??
+          user.userMetadata?[PerusahaanColumns.industri]?.toString();
+      companyStatus = CompanyStatus.fromDbValue(
+        companyRow?[PerusahaanColumns.status]?.toString(),
       );
-
-      companyId = (companyRow?['id'] ?? penggunaRow['perusahaan_id'])?.toString();
-      companyName = (companyRow?['nama_perusahaan'] ??
-              companyRow?['nama'] ??
-              user.userMetadata?['nama_perusahaan'])
-          ?.toString();
-
-      final rawStatus = (companyRow?['status_verifikasi'] ??
-              companyRow?['status'] ??
-              companyRow?['status_perusahaan'])
-          ?.toString();
-      companyStatus = CompanyStatus.fromDbValue(rawStatus);
     }
 
     return AuthUser(
-      id: user.id,
-      email: user.email ?? penggunaRow['email']?.toString() ?? '',
+      id: penggunaRow[PenggunaColumns.penggunaId]?.toString() ?? user.id,
+      email: user.email ??
+          penggunaRow[PenggunaColumns.email]?.toString() ??
+          '',
       role: role,
+      isActive: isActive,
       fullName: fullName,
+      pelamarId: pelamarId,
+      phone: phone,
       companyId: companyId,
       companyName: companyName,
+      companyIndustry: companyIndustry,
       companyStatus: companyStatus,
     );
-  }
-
-  Future<Map<String, dynamic>?> _fetchCompanyRowForHrd({
-    required SupabaseClient client,
-    required String userId,
-    required Map<String, dynamic> penggunaRow,
-  }) async {
-    final linkedCompanyId = penggunaRow['perusahaan_id']?.toString();
-    if (linkedCompanyId != null && linkedCompanyId.isNotEmpty) {
-      final byId = await client
-          .from(_perusahaanTable)
-          .select()
-          .eq('id', linkedCompanyId)
-          .maybeSingle();
-      if (byId != null) return byId;
-    }
-
-    try {
-      final byPenggunaId = await client
-          .from(_perusahaanTable)
-          .select()
-          .eq('pengguna_id', userId)
-          .maybeSingle();
-      if (byPenggunaId != null) return byPenggunaId;
-    } on PostgrestException catch (error) {
-      // Fallback if the schema links perusahaan by primary key `id` instead of `pengguna_id`.
-      if (error.code != '42703') rethrow;
-    }
-
-    return client
-        .from(_perusahaanTable)
-        .select()
-        .eq('id', userId)
-        .maybeSingle();
   }
 }

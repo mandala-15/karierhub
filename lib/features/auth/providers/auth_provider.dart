@@ -54,10 +54,11 @@ class AuthController extends Notifier<AppAuthState> {
       } else {
         state = const AppAuthState.unauthenticated();
       }
-    } on AppAuthException catch (error) {
-      if (!ref.mounted) return;
-      state = AppAuthState.unauthenticated(errorMessage: error.message);
     } catch (_) {
+      // Clear any stale/incomplete session on startup so login/register starts clean.
+      try {
+        await _repository.logout();
+      } catch (_) {}
       if (!ref.mounted) return;
       state = const AppAuthState.unauthenticated();
     }

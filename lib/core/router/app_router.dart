@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
+import 'package:karierhub/features/applicant/presentation/pages/applicant_applications_page.dart';
 import 'package:karierhub/features/applicant/presentation/pages/applicant_home_page.dart';
+import 'package:karierhub/features/applicant/presentation/pages/applicant_profile_page.dart';
+import 'package:karierhub/features/applicant/presentation/widgets/applicant_shell_scaffold.dart';
 import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
@@ -66,7 +69,8 @@ class _RouterRefreshNotifier extends ChangeNotifier {
   void refresh() => notifyListeners();
 }
 
-/// Provides the application's [GoRouter] configured with a reactive Auth Guard.
+/// Provides the application's [GoRouter] configured with a reactive Auth Guard
+/// and responsive Applicant shell navigation.
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refreshNotifier = _RouterRefreshNotifier();
 
@@ -93,10 +97,38 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: 'register',
         builder: (context, state) => const RegisterPage(),
       ),
-      GoRoute(
-        path: AppRoutes.applicantDashboard,
-        name: 'applicantDashboard',
-        builder: (context, state) => const ApplicantHomePage(),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            ApplicantShellScaffold(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.applicantDashboard,
+                name: 'applicantDashboard',
+                builder: (context, state) => const ApplicantHomePage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.applicantApplications,
+                name: 'applicantApplications',
+                builder: (context, state) => const ApplicantApplicationsPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.applicantProfile,
+                name: 'applicantProfile',
+                builder: (context, state) => const ApplicantProfilePage(),
+              ),
+            ],
+          ),
+        ],
       ),
       GoRoute(
         path: AppRoutes.hrdDashboard,

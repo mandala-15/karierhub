@@ -6,6 +6,11 @@ import 'package:karierhub/core/constants/app_routes.dart';
 import 'package:karierhub/core/router/app_router.dart';
 import 'package:karierhub/core/theme/app_colors.dart';
 import 'package:karierhub/core/theme/app_theme.dart';
+import 'package:karierhub/features/applicant/data/applicant_repository.dart';
+import 'package:karierhub/features/applicant/domain/applicant_profile.dart';
+import 'package:karierhub/features/applicant/domain/job_application.dart';
+import 'package:karierhub/features/applicant/domain/job_vacancy.dart';
+import 'package:karierhub/features/applicant/providers/applicant_providers.dart';
 import 'package:karierhub/features/auth/data/auth_repository.dart';
 import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
@@ -35,6 +40,66 @@ class _FakeAuthRepository extends AuthRepository {
 
   @override
   Future<void> logout() async {}
+}
+
+class _FakeApplicantRepository extends ApplicantRepository {
+  _FakeApplicantRepository({
+    required this.jobs,
+    required this.profile,
+    List<JobApplication>? applications,
+  })  : _applications = List<JobApplication>.from(applications ?? const []),
+        super(null);
+
+  final List<JobVacancy> jobs;
+  final ApplicantProfile profile;
+  final List<JobApplication> _applications;
+
+  @override
+  Future<List<JobVacancy>> fetchActiveJobs() async => jobs;
+
+  @override
+  Future<ApplicantProfile> fetchApplicantProfile({
+    required String penggunaId,
+    String fallbackName = '',
+  }) async =>
+      profile;
+
+  @override
+  Future<List<JobApplication>> fetchMyApplications(String pelamarId) async =>
+      List<JobApplication>.from(_applications);
+
+  @override
+  Future<JobApplication> applyToJob({
+    required String pelamarId,
+    required String lowonganId,
+  }) async {
+    if (_applications.any((a) => a.lowonganId == lowonganId)) {
+      throw const ApplicantRepositoryException(
+        'Anda sudah melamar pada lowongan ini.',
+      );
+    }
+    final vacancy = jobs.firstWhere((j) => j.idLowongan == lowonganId);
+    final created = JobApplication(
+      idLamaran: 'lamaran-${_applications.length + 1}',
+      pelamarId: pelamarId,
+      lowonganId: lowonganId,
+      status: ApplicationStatus.submitted,
+      rawStatus: 'diajukan',
+      waktuDiajukan: DateTime(2026, 12, 10),
+      vacancy: vacancy,
+    );
+    _applications.insert(0, created);
+    return created;
+  }
+}
+
+class _StubApplicantProfileNotifier extends ApplicantProfileNotifier {
+  _StubApplicantProfileNotifier(this._profile);
+
+  final ApplicantProfile _profile;
+
+  @override
+  Future<ApplicantProfile?> build() async => _profile;
 }
 
 void main() {
@@ -260,6 +325,172 @@ void main() {
         Theme.of(tester.element(find.byWidget(loginScaffold))).brightness,
         Brightness.light,
       );
+    });
+  });
+
+  group('Applicant module (Stage 3)', () {
+    final sampleJobs = [
+      JobVacancy(
+        idLowongan: 'job-1',
+        perusahaanId: 'comp-1',
+        judul: 'Flutter Developer',
+        deskripsi: 'Membangun aplikasi mobile & web. Gaji Rp 10.000.000 - Rp 15.000.000.',
+        kualifikasi: 'Pengalaman Dart & Flutter minimal 1 tahun.',
+        jenisPekerjaan: 'Full-time',
+        lokasi: 'Jakarta',
+        status: 'aktif',
+        company: const CompanySummary(
+          perusahaanId: 'comp-1',
+          namaPerusahaan: 'PT Nusantara Digital',
+          industri: 'Teknologi Informasi',
+        ),
+        dibuatPada: DateTime(2026, 12, 1),
+      ),
+      JobVacancy(
+        idLowongan: 'job-2',
+        perusahaanId: 'comp-2',
+        judul: 'UI/UX Designer Intern',
+        deskripsi: 'Merancang antarmuka modern di Figma.',
+        kualifikasi: 'Mahasiswa tingkat akhir atau fresh graduate.',
+        jenisPekerjaan: 'Magang',
+        lokasi: 'Bandung',
+        status: 'aktif',
+        company: const CompanySummary(
+          perusahaanId: 'comp-2',
+          namaPerusahaan: 'Studio Kreatif Jaya',
+          industri: 'Desain Produk',
+        ),
+        dibuatPada: DateTime(2026, 12, 2),
+      ),
+    ];
+
+    test('ApplicationStatus parses database enum values cleanly', () {
+      expect(ApplicationStatus.fromDbValue('diajukan'), ApplicationStatus.submitted);
+      expect(ApplicationStatus.fromDbValue('dikirim'), ApplicationStatus.submitted);
+      expect(ApplicationStatus.fromDbValue('ditinjau'), ApplicationStatus.reviewed);
+      expect(ApplicationStatus.fromDbValue('interview'), ApplicationStatus.interview);
+      expect(ApplicationStatus.fromDbValue('diterima'), ApplicationStatus.accepted);
+      expect(ApplicationStatus.fromDbValue('ditolak'), ApplicationStatus.rejected);
+    });
+
+    test('validates biodata + CV before applying and prevents duplicate applications', () async {
+      final incompleteProfile = const ApplicantProfile(
+        idPelamar: 'pel-1',
+        penggunaId: 'u-1',
+        namaLengkap: 'Budi',
+        telepon: '081234567890',
+        biografi: '',
+        urlBerkasCv: null,
+      );
+
+      final container1 = ProviderContainer(
+        overrides: [
+          applicantRepositoryProvider.overrideWithValue(
+            _FakeApplicantRepository(jobs: sampleJobs, profile: incompleteProfile),
+          ),
+          applicantProfileProvider.overrideWith(
+            () => _StubApplicantProfileNotifier(incompleteProfile),
+          ),
+        ],
+      );
+      addTearDown(container1.dispose);
+
+      await container1.read(myApplicationsProvider.future);
+      final blocked = await container1
+          .read(myApplicationsProvider.notifier)
+          .applyToJob(sampleJobs.first);
+      expect(blocked.success, isFalse);
+      expect(blocked.needsProfileCompletion, isTrue);
+
+      final completeProfile = incompleteProfile.copyWith(
+        biografi: 'Software engineer berpengalaman dengan Flutter.',
+        urlBerkasCv: 'https://example.com/cv_pelamar/u-1/cv.pdf',
+      );
+      final container2 = ProviderContainer(
+        overrides: [
+          applicantRepositoryProvider.overrideWithValue(
+            _FakeApplicantRepository(jobs: sampleJobs, profile: completeProfile),
+          ),
+          applicantProfileProvider.overrideWith(
+            () => _StubApplicantProfileNotifier(completeProfile),
+          ),
+        ],
+      );
+      addTearDown(container2.dispose);
+
+      await container2.read(myApplicationsProvider.future);
+      final firstApply = await container2
+          .read(myApplicationsProvider.notifier)
+          .applyToJob(sampleJobs.first);
+      expect(firstApply.success, isTrue);
+      expect(container2.read(appliedJobIdsProvider), contains('job-1'));
+
+      final duplicateApply = await container2
+          .read(myApplicationsProvider.notifier)
+          .applyToJob(sampleJobs.first);
+      expect(duplicateApply.success, isFalse);
+      expect(duplicateApply.message, contains('sudah melamar'));
+    });
+
+    testWidgets('Applicant login opens responsive shell with 3 menus and active jobs', (
+      WidgetTester tester,
+    ) async {
+      final readyProfile = const ApplicantProfile(
+        idPelamar: 'pel-1',
+        penggunaId: 'u-pelamar',
+        namaLengkap: 'Budi Santoso',
+        telepon: '081234567890',
+        domisili: 'Jakarta',
+        biografi: 'Flutter & Supabase developer.',
+        urlBerkasCv: 'https://example.com/cv_pelamar/u-pelamar/cv.pdf',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(
+              _FakeAuthRepository(
+                loginResult: const AuthUser(
+                  id: 'u-pelamar',
+                  email: 'budi@email.com',
+                  role: UserRole.applicant,
+                  fullName: 'Budi Santoso',
+                  pelamarId: 'pel-1',
+                ),
+              ),
+            ),
+            applicantRepositoryProvider.overrideWithValue(
+              _FakeApplicantRepository(jobs: sampleJobs, profile: readyProfile),
+            ),
+            applicantProfileProvider.overrideWith(
+              () => _StubApplicantProfileNotifier(readyProfile),
+            ),
+          ],
+          child: const KarierHubApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'budi@email.com');
+      await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
+      await tester.tap(find.text('Masuk'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cari Lowongan'), findsWidgets);
+      expect(find.text('Lamaran Saya'), findsWidgets);
+      expect(find.text('Profil & CV'), findsWidgets);
+      expect(find.text('Flutter Developer'), findsOneWidget);
+      expect(find.text('PT Nusantara Digital'), findsOneWidget);
+      expect(find.text('UI/UX Designer Intern'), findsOneWidget);
+
+      await tester.tap(find.text('Lamaran Saya').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Belum Ada Lamaran Terkirim'), findsOneWidget);
+
+      await tester.tap(find.text('Profil & CV').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Biodata Pelamar'), findsOneWidget);
+      expect(find.text('Curriculum Vitae (PDF)'), findsOneWidget);
     });
   });
 }

@@ -5,7 +5,7 @@ enum CompanyStatus {
     label: 'Menunggu Verifikasi',
   ),
   active(
-    dbValue: 'aktif',
+    dbValue: 'approved',
     label: 'Aktif',
   ),
   rejected(
