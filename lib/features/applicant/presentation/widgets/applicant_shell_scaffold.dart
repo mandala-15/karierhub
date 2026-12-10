@@ -104,35 +104,39 @@ class ApplicantShellScaffold extends ConsumerWidget {
                           20,
                         ),
                         child: isExtended
-                            ? Row(
-                                children: [
-                                  _BrandMark(),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'KarierHub',
-                                          style: theme.textTheme.titleMedium
-                                              ?.copyWith(
-                                            fontWeight: FontWeight.w800,
+                            ? SizedBox(
+                                width: 208,
+                                child: Row(
+                                  children: [
+                                    const _BrandMark(),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'KarierHub',
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          'Portal Pelamar',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                            color: colorScheme.onSurfaceVariant,
+                                          Text(
+                                            'Portal Pelamar',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               )
-                            : _BrandMark(),
+                            : const _BrandMark(),
                       ),
                       destinations: [
                         for (var i = 0; i < _destinations.length; i++)
@@ -154,50 +158,54 @@ class ApplicantShellScaffold extends ConsumerWidget {
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
                             child: isExtended
-                                ? Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      const Divider(),
-                                      const SizedBox(height: 10),
-                                      if (user != null) ...[
-                                        Text(
-                                          user.fullName?.isNotEmpty == true
-                                              ? user.fullName!
-                                              : 'Pelamar',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.labelLarge
-                                              ?.copyWith(
-                                            fontWeight: FontWeight.w700,
+                                ? SizedBox(
+                                    width: 208,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        const Divider(),
+                                        const SizedBox(height: 10),
+                                        if (user != null) ...[
+                                          Text(
+                                            user.fullName?.isNotEmpty == true
+                                                ? user.fullName!
+                                                : 'Pelamar',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelLarge
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          user.email,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                            color: colorScheme.onSurfaceVariant,
+                                          Text(
+                                            user.email,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                            ),
                                           ),
+                                          const SizedBox(height: 12),
+                                        ],
+                                        OutlinedButton.icon(
+                                          onPressed: isLoggingOut
+                                              ? null
+                                              : () => ref
+                                                  .read(authControllerProvider
+                                                      .notifier)
+                                                  .logout(),
+                                          icon: const Icon(
+                                            Icons.logout_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text('Logout'),
                                         ),
-                                        const SizedBox(height: 12),
                                       ],
-                                      OutlinedButton.icon(
-                                        onPressed: isLoggingOut
-                                            ? null
-                                            : () => ref
-                                                .read(authControllerProvider
-                                                    .notifier)
-                                                .logout(),
-                                        icon: const Icon(
-                                          Icons.logout_rounded,
-                                          size: 18,
-                                        ),
-                                        label: const Text('Logout'),
-                                      ),
-                                    ],
+                                    ),
                                   )
                                 : IconButton(
                                     tooltip: 'Logout',

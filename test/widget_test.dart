@@ -492,5 +492,67 @@ void main() {
       expect(find.text('Biodata Pelamar'), findsOneWidget);
       expect(find.text('Curriculum Vitae (PDF)'), findsOneWidget);
     });
+
+    testWidgets('Applicant desktop layout (>=1280px) renders NavigationRail cleanly', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final readyProfile = const ApplicantProfile(
+        idPelamar: 'pel-1',
+        penggunaId: 'u-pelamar',
+        namaLengkap: 'Budi Santoso',
+        telepon: '081234567890',
+        domisili: 'Jakarta',
+        biografi: 'Flutter & Supabase developer.',
+        urlBerkasCv: 'https://example.com/cv_pelamar/u-pelamar/cv.pdf',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(
+              _FakeAuthRepository(
+                loginResult: const AuthUser(
+                  id: 'u-pelamar',
+                  email: 'budi@email.com',
+                  role: UserRole.applicant,
+                  fullName: 'Budi Santoso',
+                  pelamarId: 'pel-1',
+                ),
+              ),
+            ),
+            applicantRepositoryProvider.overrideWithValue(
+              _FakeApplicantRepository(jobs: sampleJobs, profile: readyProfile),
+            ),
+            applicantProfileProvider.overrideWith(
+              () => _StubApplicantProfileNotifier(readyProfile),
+            ),
+          ],
+          child: const KarierHubApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'budi@email.com');
+      await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
+      await tester.tap(find.text('Masuk'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.text('Portal Pelamar'), findsOneWidget);
+      expect(find.text('Flutter Developer'), findsOneWidget);
+
+      await tester.tap(find.text('Lamaran Saya').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Belum Ada Lamaran Terkirim'), findsOneWidget);
+
+      await tester.tap(find.text('Profil & CV').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Biodata Pelamar'), findsOneWidget);
+    });
   });
 }
