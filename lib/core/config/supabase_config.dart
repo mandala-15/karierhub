@@ -15,12 +15,16 @@ final supabaseClientProvider = Provider<SupabaseClient>(
   (ref) => Supabase.instance.client,
 );
 
+/// Safely exposes the [SupabaseClient] instance if initialized, or `null`.
+final maybeSupabaseClientProvider = Provider<SupabaseClient?>((ref) {
+  try {
+    return Supabase.instance.client;
+  } catch (_) {
+    return null;
+  }
+});
+
 /// Safely checks whether [Supabase.initialize] has completed.
 final isSupabaseInitializedProvider = Provider<bool>((ref) {
-  try {
-    Supabase.instance.client;
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return ref.watch(maybeSupabaseClientProvider) != null;
 });

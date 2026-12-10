@@ -1,12 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/config/supabase_config.dart';
-import 'package:karierhub/core/constants/app_routes.dart';
-import 'package:karierhub/core/theme/theme_provider.dart';
+import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
+import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Shared Stage-1 placeholder layout for role-based dashboards.
+/// Shared dashboard placeholder layout for authenticated role workspaces.
 class StagePlaceholderScaffold extends ConsumerWidget {
   const StagePlaceholderScaffold({
     super.key,
@@ -29,9 +28,10 @@ class StagePlaceholderScaffold extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final authState = ref.watch(authControllerProvider);
+    final user = authState.user;
+    final isSubmitting = authState.isSubmitting;
     final isInitialized = ref.watch(isSupabaseInitializedProvider);
-    final hasSession = isInitialized &&
-        ref.read(supabaseClientProvider).auth.currentSession != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -39,19 +39,32 @@ class StagePlaceholderScaffold extends ConsumerWidget {
           children: [
             Icon(icon, color: colorScheme.primary),
             const SizedBox(width: 10),
-            Text(title),
+            Flexible(
+              child: Text(
+                title,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 16),
+            padding: const EdgeInsets.only(right: 12),
             child: TextButton.icon(
-              onPressed: () {
-                ref.read(activeRoleProvider.notifier).setRole(UserRole.applicant);
-                context.go(AppRoutes.login);
-              },
-              icon: const Icon(Icons.login_rounded, size: 18),
-              label: const Text('Halaman Auth'),
+              onPressed: isSubmitting
+                  ? null
+                  : () => ref.read(authControllerProvider.notifier).logout(),
+              icon: isSubmitting
+                  ? SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colorScheme.primary,
+                      ),
+                    )
+                  : const Icon(Icons.logout_rounded, size: 18),
+              label: const Text('Logout'),
             ),
           ),
         ],
@@ -73,8 +86,9 @@ class StagePlaceholderScaffold extends ConsumerWidget {
                     icon: icon,
                   ),
                   const SizedBox(height: 20),
-                  _SupabaseStatusCard(
-                    hasActiveSession: hasSession,
+                  _AccountSessionCard(
+                    user: user,
+                    isSupabaseReady: isInitialized,
                   ),
                   const SizedBox(height: 20),
                   Card(
@@ -91,7 +105,7 @@ class StagePlaceholderScaffold extends ConsumerWidget {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Placeholder Tahap 1 — siap dikembangkan pada tahap berikutnya.',
+                            'Workspace terlindungi Auth Route Guard — siap dikembangkan pada tahap berikutnya.',
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -117,8 +131,6 @@ class StagePlaceholderScaffold extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  _QuickRoleSwitcher(currentRole: role),
                 ],
               ),
             ),
@@ -207,12 +219,14 @@ class _RoleHeroCard extends StatelessWidget {
   }
 }
 
-class _SupabaseStatusCard extends StatelessWidget {
-  const _SupabaseStatusCard({
-    required this.hasActiveSession,
+class _AccountSessionCard extends StatelessWidget {
+  const _AccountSessionCard({
+    required this.user,
+    required this.isSupabaseReady,
   });
 
-  final bool hasActiveSession;
+  final AuthUser? user;
+  final bool isSupabaseReady;
 
   @override
   Widget build(BuildContext context) {
@@ -222,134 +236,82 @@ class _SupabaseStatusCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            Icon(
-              Icons.cloud_done_rounded,
-              color: colorScheme.primary,
-              size: 28,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Supabase Client Terinisialisasi',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Endpoint: ${SupabaseConfig.url}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Chip(
-              label: Text(hasActiveSession ? 'Session Aktif' : 'Belum Login'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickRoleSwitcher extends ConsumerWidget {
-  const _QuickRoleSwitcher({required this.currentRole});
-
-  final UserRole currentRole;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Pratinjau Dual-Theme & Navigasi Role',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Ganti role di bawah ini untuk memverifikasi tema Light (Pelamar/HRD) dan Dark (Super Admin).',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
+            Row(
               children: [
-                _buildRoleButton(
-                  context: context,
-                  ref: ref,
-                  role: UserRole.applicant,
-                  route: AppRoutes.applicant,
-                  label: 'Pelamar (Light Teal)',
-                  icon: Icons.person_search_rounded,
+                Icon(
+                  Icons.verified_user_rounded,
+                  color: colorScheme.primary,
+                  size: 26,
                 ),
-                _buildRoleButton(
-                  context: context,
-                  ref: ref,
-                  role: UserRole.hrd,
-                  route: AppRoutes.hrd,
-                  label: 'HRD (Light Hijau)',
-                  icon: Icons.business_center_rounded,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user?.fullName?.isNotEmpty == true
+                            ? user!.fullName!
+                            : 'Sesi Pengguna Aktif',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        user?.email ?? SupabaseConfig.url,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                _buildRoleButton(
-                  context: context,
-                  ref: ref,
-                  role: UserRole.superAdmin,
-                  route: AppRoutes.superAdmin,
-                  label: 'Super Admin (Dark Amber)',
-                  icon: Icons.admin_panel_settings_rounded,
+                Chip(
+                  label: Text(
+                    user != null
+                        ? 'Peran: ${user!.role.dbValue}'
+                        : (isSupabaseReady ? 'Terhubung' : 'Offline'),
+                  ),
                 ),
               ],
             ),
+            if (user?.companyName != null || user?.companyStatus != null) ...[
+              const SizedBox(height: 12),
+              const Divider(),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  if (user?.companyName != null)
+                    Chip(
+                      avatar: Icon(
+                        Icons.apartment_rounded,
+                        size: 16,
+                        color: colorScheme.primary,
+                      ),
+                      label: Text(user!.companyName!),
+                    ),
+                  if (user?.companyStatus != null)
+                    Chip(
+                      avatar: Icon(
+                        Icons.verified_rounded,
+                        size: 16,
+                        color: colorScheme.primary,
+                      ),
+                      label: Text(
+                        'Status Perusahaan: ${user!.companyStatus!.label}',
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildRoleButton({
-    required BuildContext context,
-    required WidgetRef ref,
-    required UserRole role,
-    required String route,
-    required String label,
-    required IconData icon,
-  }) {
-    final isSelected = currentRole == role;
-    if (isSelected) {
-      return FilledButton.icon(
-        onPressed: null,
-        icon: Icon(icon, size: 18),
-        label: Text(label),
-      );
-    }
-
-    return OutlinedButton.icon(
-      onPressed: () {
-        ref.read(activeRoleProvider.notifier).setRole(role);
-        context.go(route);
-      },
-      icon: Icon(icon, size: 18),
-      label: Text(label),
     );
   }
 }

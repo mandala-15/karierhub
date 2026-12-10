@@ -2,14 +2,86 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
 import 'package:karierhub/features/applicant/presentation/pages/applicant_home_page.dart';
+import 'package:karierhub/features/auth/domain/app_auth_state.dart';
+import 'package:karierhub/features/auth/domain/company_status.dart';
+import 'package:karierhub/features/auth/domain/user_role.dart';
+import 'package:karierhub/features/auth/presentation/pages/hrd_pending_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/login_page.dart';
+import 'package:karierhub/features/auth/presentation/pages/register_page.dart';
+import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_dashboard_page.dart';
 import 'package:karierhub/features/super_admin/presentation/pages/super_admin_dashboard_page.dart';
+import 'package:material_ui/material_ui.dart';
 
-/// Provides the application's [GoRouter] configuration.
+/// Computes the redirect destination based on current authentication state,
+/// user role, and HRD company verification status.
+String? resolveAuthRedirect(AppAuthState authState, String location) {
+  if (authState.isInitializing) {
+    return null;
+  }
+
+  final isAuthRoute =
+      location == AppRoutes.login || location == AppRoutes.register;
+
+  if (!authState.isAuthenticated) {
+    return isAuthRoute ? null : AppRoutes.login;
+  }
+
+  final user = authState.user!;
+  final String targetHome = switch (user.role) {
+    UserRole.applicant => AppRoutes.applicantDashboard,
+    UserRole.hrd => user.companyStatus == CompanyStatus.active
+        ? AppRoutes.hrdDashboard
+        : AppRoutes.hrdPending,
+    UserRole.superAdmin => AppRoutes.adminDashboard,
+  };
+
+  if (isAuthRoute) {
+    return targetHome;
+  }
+
+  switch (user.role) {
+    case UserRole.applicant:
+      if (!location.startsWith('/applicant')) {
+        return AppRoutes.applicantDashboard;
+      }
+      return null;
+    case UserRole.hrd:
+      if (user.companyStatus == CompanyStatus.active) {
+        if (location == AppRoutes.hrdPending || !location.startsWith('/hrd')) {
+          return AppRoutes.hrdDashboard;
+        }
+        return null;
+      }
+      return location == AppRoutes.hrdPending ? null : AppRoutes.hrdPending;
+    case UserRole.superAdmin:
+      if (!location.startsWith('/admin')) {
+        return AppRoutes.adminDashboard;
+      }
+      return null;
+  }
+}
+
+class _RouterRefreshNotifier extends ChangeNotifier {
+  void refresh() => notifyListeners();
+}
+
+/// Provides the application's [GoRouter] configured with a reactive Auth Guard.
 final appRouterProvider = Provider<GoRouter>((ref) {
-  return GoRouter(
+  final refreshNotifier = _RouterRefreshNotifier();
+
+  ref.listen<AppAuthState>(
+    authControllerProvider,
+    (previous, next) => refreshNotifier.refresh(),
+  );
+
+  final router = GoRouter(
     initialLocation: AppRoutes.login,
+    refreshListenable: refreshNotifier,
+    redirect: (context, state) {
+      final authState = ref.read(authControllerProvider);
+      return resolveAuthRedirect(authState, state.matchedLocation);
+    },
     routes: [
       GoRoute(
         path: AppRoutes.login,
@@ -17,20 +89,37 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const LoginPage(),
       ),
       GoRoute(
-        path: AppRoutes.applicant,
-        name: 'applicant',
+        path: AppRoutes.register,
+        name: 'register',
+        builder: (context, state) => const RegisterPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.applicantDashboard,
+        name: 'applicantDashboard',
         builder: (context, state) => const ApplicantHomePage(),
       ),
       GoRoute(
-        path: AppRoutes.hrd,
-        name: 'hrd',
+        path: AppRoutes.hrdDashboard,
+        name: 'hrdDashboard',
         builder: (context, state) => const HrdDashboardPage(),
       ),
       GoRoute(
-        path: AppRoutes.superAdmin,
-        name: 'superAdmin',
+        path: AppRoutes.hrdPending,
+        name: 'hrdPending',
+        builder: (context, state) => const HrdPendingPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.adminDashboard,
+        name: 'adminDashboard',
         builder: (context, state) => const SuperAdminDashboardPage(),
       ),
     ],
   );
+
+  ref.onDispose(() {
+    router.dispose();
+    refreshNotifier.dispose();
+  });
+
+  return router;
 });
