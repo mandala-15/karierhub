@@ -6,6 +6,7 @@ Dokumen ini menjadi acuan tunggal nama tabel dan nama kolom asli di Supabase unt
 | Kolom | Tipe Data | Keterangan |
 |---|---|---|
 | `pengguna_id` | `uuid` | Primary Key / FK ke `auth.users.id` |
+| `nama_lengkap` | `character varying` | Nama lengkap pengguna (disimpan saat registrasi & dipakai validasi pemulihan sandi) |
 | `email` | `character varying` | Email pengguna |
 | `peran` | `USER-DEFINED` | Enum peran (`pelamar`, `hrd`, `super_admin`) |
 | `status_aktif` | `boolean` | Status aktif akun |

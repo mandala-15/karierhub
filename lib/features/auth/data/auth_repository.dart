@@ -88,7 +88,7 @@ class AuthRepository {
         password: password,
         data: {
           PenggunaColumns.peran: UserRole.applicant.dbValue,
-          PelamarColumns.namaLengkap: trimmedName,
+          PenggunaColumns.namaLengkap: trimmedName,
           PelamarColumns.telepon: trimmedPhone,
         },
       );
@@ -103,6 +103,7 @@ class AuthRepository {
       await _insertPenggunaIfMissing(
         client: client,
         penggunaId: user.id,
+        namaLengkap: trimmedName,
         email: trimmedEmail,
         role: UserRole.applicant,
       );
@@ -162,6 +163,7 @@ class AuthRepository {
         password: password,
         data: {
           PenggunaColumns.peran: UserRole.hrd.dbValue,
+          PenggunaColumns.namaLengkap: trimmedPic,
           'nama_pic_hrd': trimmedPic,
           PerusahaanColumns.namaPerusahaan: trimmedCompany,
           PerusahaanColumns.industri: trimmedIndustry,
@@ -178,6 +180,7 @@ class AuthRepository {
       await _insertPenggunaIfMissing(
         client: client,
         penggunaId: user.id,
+        namaLengkap: trimmedPic,
         email: trimmedEmail,
         role: UserRole.hrd,
       );
@@ -321,12 +324,14 @@ class AuthRepository {
   Future<void> _insertPenggunaIfMissing({
     required SupabaseClient client,
     required String penggunaId,
+    required String namaLengkap,
     required String email,
     required UserRole role,
   }) async {
     try {
       await client.from(SupabaseTables.pengguna).insert({
         PenggunaColumns.penggunaId: penggunaId,
+        PenggunaColumns.namaLengkap: namaLengkap.trim(),
         PenggunaColumns.email: email,
         PenggunaColumns.peran: role.dbValue,
         PenggunaColumns.statusAktif: true,
@@ -370,7 +375,7 @@ class AuthRepository {
     final penggunaRow = await client
         .from(SupabaseTables.pengguna)
         .select(
-          '${PenggunaColumns.penggunaId}, ${PenggunaColumns.email}, ${PenggunaColumns.peran}, ${PenggunaColumns.statusAktif}',
+          '${PenggunaColumns.penggunaId}, ${PenggunaColumns.namaLengkap}, ${PenggunaColumns.email}, ${PenggunaColumns.peran}, ${PenggunaColumns.statusAktif}',
         )
         .eq(PenggunaColumns.penggunaId, user.id)
         .maybeSingle();
@@ -393,9 +398,12 @@ class AuthRepository {
       penggunaRow[PenggunaColumns.peran]?.toString(),
     );
 
-    String? fullName = (user.userMetadata?['nama_lengkap'] ??
-            user.userMetadata?['nama_pic_hrd'])
-        ?.toString();
+    final dbFullName = penggunaRow[PenggunaColumns.namaLengkap]?.toString().trim();
+    String? fullName = (dbFullName != null && dbFullName.isNotEmpty)
+        ? dbFullName
+        : (user.userMetadata?[PenggunaColumns.namaLengkap] ??
+                user.userMetadata?['nama_pic_hrd'])
+            ?.toString();
     String? pelamarId;
     String? phone;
     String? companyId;

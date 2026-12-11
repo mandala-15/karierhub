@@ -25,6 +25,7 @@ class PenggunaColumns {
   const PenggunaColumns._();
 
   static const String penggunaId = 'pengguna_id';
+  static const String namaLengkap = 'nama_lengkap';
   static const String email = 'email';
   static const String peran = 'peran';
   static const String statusAktif = 'status_aktif';
