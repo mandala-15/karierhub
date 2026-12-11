@@ -59,16 +59,17 @@ Dokumen ini menjadi acuan tunggal nama tabel dan nama kolom asli di Supabase unt
 | `diperbarui_pada` | `timestamp with time zone` |
 
 ## 5. `lamaran`
-| Kolom | Tipe Data |
-|---|---|
-| `id_lamaran` | `uuid` |
-| `pelamar_id` | `uuid` |
-| `lowongan_id` | `uuid` |
-| `skor_kecocokan` | `numeric` |
-| `status` | `USER-DEFINED` |
-| `jadwal_wawancara` | `timestamp with time zone` |
-| `catatan` | `text` |
-| `waktu_diajukan` | `timestamp with time zone` |
+| Kolom | Tipe Data | Keterangan |
+|---|---|---|
+| `id_lamaran` | `uuid` | Primary Key |
+| `pelamar_id` | `uuid` | FK ke `pelamar.id_pelamar` |
+| `lowongan_id` | `uuid` | FK ke `lowongan_pekerjaan.id_lowongan` |
+| `skor_kecocokan` | `numeric` | Skor kecocokan otomatis (opsional) |
+| `skor_evaluasi` | `integer` | Skor evaluasi HRD terhadap kandidat (`0`–`100`) |
+| `status` | `USER-DEFINED` | Enum `status_lamaran` (`diajukan`, `ditinjau`, `interview`, `diterima`, `ditolak`) |
+| `jadwal_wawancara` | `timestamp with time zone` | Jadwal wawancara kandidat |
+| `catatan` | `text` | Catatan evaluasi HRD |
+| `waktu_diajukan` | `timestamp with time zone` | Waktu lamaran dikirim |
 
 ## 6. `keahlian_pelamar`
 | Kolom | Tipe Data |
@@ -108,3 +109,15 @@ Dokumen ini menjadi acuan tunggal nama tabel dan nama kolom asli di Supabase unt
 | `objek_terubah` | `character varying` |
 | `detail` | `jsonb` |
 | `waktu` | `timestamp with time zone` |
+
+## 10. `notifikasi`
+| Kolom | Tipe Data | Keterangan |
+|---|---|---|
+| `notifikasi_id` | `uuid` | Primary Key |
+| `pengguna_id` | `uuid` | FK ke `pengguna.pengguna_id` (penerima notifikasi) |
+| `judul` | `character varying` | Judul singkat notifikasi |
+| `pesan` | `text` | Isi pesan notifikasi |
+| `tipe` | `character varying` | Kategori/tipe notifikasi (mis. `status_lamaran`, `wawancara`, `sistem`) |
+| `lamaran_id` | `uuid` | FK opsional ke `lamaran.id_lamaran` |
+| `sudah_dibaca` | `boolean` | Penanda apakah notifikasi sudah dibaca (`false` default) |
+| `dibuat_pada` | `timestamp with time zone` | Waktu notifikasi dibuat |

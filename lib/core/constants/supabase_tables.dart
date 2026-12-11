@@ -12,6 +12,7 @@ class SupabaseTables {
   static const String pendidikanPelamar = 'pendidikan_pelamar';
   static const String pengalamanPelamar = 'pengalaman_pelamar';
   static const String auditLogs = 'audit_logs';
+  static const String notifikasi = 'notifikasi';
 }
 
 class SupabaseBuckets {
@@ -82,6 +83,7 @@ class LamaranColumns {
   static const String pelamarId = 'pelamar_id';
   static const String lowonganId = 'lowongan_id';
   static const String skorKecocokan = 'skor_kecocokan';
+  static const String skorEvaluasi = 'skor_evaluasi';
   static const String status = 'status';
   static const String jadwalWawancara = 'jadwal_wawancara';
   static const String catatan = 'catatan';
@@ -129,4 +131,17 @@ class AuditLogColumns {
   static const String objekTerubah = 'objek_terubah';
   static const String detail = 'detail';
   static const String waktu = 'waktu';
+}
+
+class NotifikasiColumns {
+  const NotifikasiColumns._();
+
+  static const String notifikasiId = 'notifikasi_id';
+  static const String penggunaId = 'pengguna_id';
+  static const String judul = 'judul';
+  static const String pesan = 'pesan';
+  static const String tipe = 'tipe';
+  static const String lamaranId = 'lamaran_id';
+  static const String sudahDibaca = 'sudah_dibaca';
+  static const String dibuatPada = 'dibuat_pada';
 }

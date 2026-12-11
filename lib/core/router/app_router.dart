@@ -11,6 +11,7 @@ import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:karierhub/features/auth/presentation/pages/hrd_pending_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/login_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/register_page.dart';
+import 'package:karierhub/features/auth/presentation/pages/reset_password_page.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_applicants_page.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_dashboard_page.dart';
@@ -22,17 +23,26 @@ import 'package:karierhub/features/super_admin/presentation/widgets/super_admin_
 import 'package:material_ui/material_ui.dart';
 
 /// Computes the redirect destination based on current authentication state,
-/// user role, and HRD company verification status.
+/// user role, password recovery state, and HRD company verification status.
 String? resolveAuthRedirect(AppAuthState authState, String location) {
+  if (authState.isPasswordRecovery) {
+    return location == AppRoutes.resetPassword ? null : AppRoutes.resetPassword;
+  }
+
   if (authState.isInitializing) {
     return null;
   }
 
-  final isAuthRoute =
-      location == AppRoutes.login || location == AppRoutes.register;
+  final isAuthRoute = location == AppRoutes.login ||
+      location == AppRoutes.register ||
+      location == AppRoutes.resetPassword;
 
   if (!authState.isAuthenticated) {
     return isAuthRoute ? null : AppRoutes.login;
+  }
+
+  if (location == AppRoutes.resetPassword) {
+    return null;
   }
 
   final user = authState.user!;
@@ -44,7 +54,7 @@ String? resolveAuthRedirect(AppAuthState authState, String location) {
     UserRole.superAdmin => AppRoutes.adminDashboard,
   };
 
-  if (isAuthRoute) {
+  if (location == AppRoutes.login || location == AppRoutes.register) {
     return targetHome;
   }
 
@@ -101,6 +111,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.register,
         name: 'register',
         builder: (context, state) => const RegisterPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.resetPassword,
+        name: 'resetPassword',
+        builder: (context, state) => const ResetPasswordPage(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>

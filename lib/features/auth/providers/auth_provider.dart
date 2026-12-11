@@ -27,7 +27,13 @@ class AuthController extends Notifier<AppAuthState> {
   AppAuthState build() {
     _authSubscription?.cancel();
     _authSubscription = _repository.onAuthStateChange.listen((authState) {
-      if (authState.event == AuthChangeEvent.signedOut) {
+      if (authState.event == AuthChangeEvent.passwordRecovery) {
+        state = state.copyWith(
+          isPasswordRecovery: true,
+          isSubmitting: false,
+          clearError: true,
+        );
+      } else if (authState.event == AuthChangeEvent.signedOut) {
         state = const AppAuthState.unauthenticated();
       }
     });
@@ -224,6 +230,71 @@ class AuthController extends Notifier<AppAuthState> {
       state = state.copyWith(
         isSubmitting: false,
         errorMessage: error.message,
+      );
+    }
+  }
+
+  /// Sends a password reset link to [email] via Supabase Auth.
+  Future<PasswordRecoveryResult> sendPasswordResetEmail(String email) async {
+    final trimmedEmail = email.trim();
+    try {
+      await _repository.sendPasswordResetEmail(trimmedEmail);
+      return PasswordRecoveryResult(
+        success: true,
+        message:
+            'Tautan pemulihan kata sandi telah dikirim ke $trimmedEmail. Periksa kotak masuk atau folder spam Anda.',
+      );
+    } on AppAuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
+    } catch (error) {
+      final appError = AppAuthException.fromError(error);
+      return PasswordRecoveryResult(success: false, message: appError.message);
+    }
+  }
+
+  /// Updates the user's password during a recovery flow and clears the
+  /// recovery session so the user can sign in cleanly with the new password.
+  Future<PasswordRecoveryResult> updatePassword(String newPassword) async {
+    state = state.copyWith(isSubmitting: true, clearError: true);
+    try {
+      await _repository.updatePassword(newPassword);
+      try {
+        await _repository.logout();
+      } catch (_) {}
+      if (ref.mounted) {
+        state = const AppAuthState.unauthenticated();
+      }
+      return const PasswordRecoveryResult(
+        success: true,
+        message:
+            'Kata sandi baru berhasil disimpan. Silakan masuk menggunakan kata sandi baru Anda.',
+      );
+    } on AppAuthException catch (error) {
+      if (ref.mounted) {
+        state = state.copyWith(
+          isSubmitting: false,
+          errorMessage: error.message,
+        );
+      }
+      return PasswordRecoveryResult(success: false, message: error.message);
+    } catch (error) {
+      final appError = AppAuthException.fromError(error);
+      if (ref.mounted) {
+        state = state.copyWith(
+          isSubmitting: false,
+          errorMessage: appError.message,
+        );
+      }
+      return PasswordRecoveryResult(success: false, message: appError.message);
+    }
+  }
+
+  /// Exits the password recovery flow (e.g. when returning to Login).
+  void exitPasswordRecovery() {
+    if (state.isPasswordRecovery || state.errorMessage != null) {
+      state = state.copyWith(
+        isPasswordRecovery: false,
+        clearError: true,
       );
     }
   }

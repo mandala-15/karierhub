@@ -35,6 +35,27 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         );
   }
 
+  Future<void> _openForgotPasswordDialog() async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _ForgotPasswordDialog(
+        initialEmail: _emailController.text.trim(),
+        emailValidator: _validateEmail,
+      ),
+    );
+
+    if (result != null && result.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(result),
+          ),
+        );
+    }
+  }
+
   String? _validateEmail(String? value) {
     final email = value?.trim() ?? '';
     if (email.isEmpty) {
@@ -187,7 +208,24 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               .read(authControllerProvider.notifier)
                               .clearError(),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed:
+                                isLoading ? null : _openForgotPasswordDialog,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text('Lupa Kata Sandi?'),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
                         FilledButton(
                           onPressed: isLoading ? null : _submit,
                           child: isLoading
@@ -237,6 +275,139 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ForgotPasswordDialog extends ConsumerStatefulWidget {
+  const _ForgotPasswordDialog({
+    required this.initialEmail,
+    required this.emailValidator,
+  });
+
+  final String initialEmail;
+  final String? Function(String?) emailValidator;
+
+  @override
+  ConsumerState<_ForgotPasswordDialog> createState() =>
+      _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _emailCtrl;
+  bool _isSending = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendResetLink() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() {
+      _isSending = true;
+      _errorMessage = null;
+    });
+
+    final result = await ref
+        .read(authControllerProvider.notifier)
+        .sendPasswordResetEmail(_emailCtrl.text.trim());
+
+    if (!mounted) return;
+    if (result.success) {
+      Navigator.of(context).pop(result.message);
+    } else {
+      setState(() {
+        _isSending = false;
+        _errorMessage = result.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Row(
+        children: [
+          Icon(Icons.lock_reset_rounded, color: colorScheme.primary),
+          const SizedBox(width: 10),
+          const Flexible(
+            child: Text(
+              'Pemulihan Kata Sandi',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Masukkan email terdaftar Anda. Kami akan mengirimkan tautan pemulihan kata sandi ke email tersebut.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                _ErrorBanner(message: _errorMessage!),
+              ],
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _emailCtrl,
+                enabled: !_isSending,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _sendResetLink(),
+                decoration: const InputDecoration(
+                  labelText: 'Email Terdaftar',
+                  hintText: 'nama@perusahaan.com',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
+                validator: widget.emailValidator,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSending ? null : () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _isSending ? null : _sendResetLink,
+          child: _isSending
+              ? const SizedBox(
+                  height: 18,
+                  width: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('Kirim Tautan'),
+        ),
+      ],
     );
   }
 }

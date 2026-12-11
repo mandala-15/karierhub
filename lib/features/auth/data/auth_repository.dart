@@ -219,6 +219,37 @@ class AuthRepository {
     }
   }
 
+  /// Sends a password recovery email via Supabase Auth.
+  Future<void> sendPasswordResetEmail(
+    String email, {
+    String? redirectTo,
+  }) async {
+    final client = _requireClient();
+    final trimmedEmail = email.trim();
+
+    try {
+      await client.auth.resetPasswordForEmail(
+        trimmedEmail,
+        redirectTo: redirectTo,
+      );
+    } catch (error) {
+      throw AppAuthException.fromError(error);
+    }
+  }
+
+  /// Updates the signed-in / recovery user's password via Supabase Auth.
+  Future<void> updatePassword(String newPassword) async {
+    final client = _requireClient();
+
+    try {
+      await client.auth.updateUser(
+        UserAttributes(password: newPassword),
+      );
+    } catch (error) {
+      throw AppAuthException.fromError(error);
+    }
+  }
+
   /// Signs out the current user from Supabase Auth.
   Future<void> logout() async {
     final client = _client;

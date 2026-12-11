@@ -4,6 +4,7 @@ class AppRoutes {
 
   static const String login = '/login';
   static const String register = '/register';
+  static const String resetPassword = '/reset-password';
 
   // Applicant (Pelamar) portal routes
   static const String applicantDashboard = '/applicant/dashboard';

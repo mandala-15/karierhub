@@ -16,6 +16,7 @@ import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
+import 'package:karierhub/features/auth/presentation/pages/reset_password_page.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:karierhub/features/hrd/data/hrd_repository.dart';
 import 'package:karierhub/features/hrd/domain/hrd_applicant_item.dart';
@@ -33,6 +34,8 @@ class _FakeAuthRepository extends AuthRepository {
   _FakeAuthRepository({this.loginResult}) : super(null);
 
   final AuthUser? loginResult;
+  String? lastResetEmail;
+  String? lastUpdatedPassword;
 
   @override
   Future<AuthUser> loginWithEmail({
@@ -46,6 +49,19 @@ class _FakeAuthRepository extends AuthRepository {
           role: UserRole.superAdmin,
           fullName: 'Super Admin',
         );
+  }
+
+  @override
+  Future<void> sendPasswordResetEmail(
+    String email, {
+    String? redirectTo,
+  }) async {
+    lastResetEmail = email.trim();
+  }
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    lastUpdatedPassword = newPassword;
   }
 
   @override
@@ -405,6 +421,22 @@ void main() {
         isNull,
       );
     });
+
+    test('allows /reset-password and redirects recovery sessions there', () {
+      const unauth = AppAuthState.unauthenticated();
+      expect(resolveAuthRedirect(unauth, AppRoutes.resetPassword), isNull);
+
+      const recovery = AppAuthState.unauthenticated(isPasswordRecovery: true);
+      expect(
+        resolveAuthRedirect(recovery, AppRoutes.login),
+        AppRoutes.resetPassword,
+      );
+      expect(
+        resolveAuthRedirect(recovery, AppRoutes.applicantDashboard),
+        AppRoutes.resetPassword,
+      );
+      expect(resolveAuthRedirect(recovery, AppRoutes.resetPassword), isNull);
+    });
   });
 
   group('Dual-theme and Auth UI', () {
@@ -461,6 +493,81 @@ void main() {
       expect(find.text('Bidang Industri'), findsOneWidget);
       expect(find.text('Nama PIC HRD'), findsOneWidget);
       expect(find.text('Email Kerja'), findsOneWidget);
+    });
+
+    testWidgets('Forgot Password dialog sends reset email from Login page', (
+      WidgetTester tester,
+    ) async {
+      final fakeRepo = _FakeAuthRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(fakeRepo),
+          ],
+          child: const KarierHubApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lupa Kata Sandi?'), findsOneWidget);
+      await tester.tap(find.text('Lupa Kata Sandi?'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pemulihan Kata Sandi'), findsOneWidget);
+      expect(find.text('Email Terdaftar'), findsOneWidget);
+
+      final dialogEmailField = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextFormField),
+      );
+      await tester.enterText(dialogEmailField, 'pelamar@karierhub.id');
+      await tester.tap(find.text('Kirim Tautan'));
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.lastResetEmail, 'pelamar@karierhub.id');
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.textContaining('pelamar@karierhub.id'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('ResetPasswordPage validates and updates password via AuthRepository', (
+      WidgetTester tester,
+    ) async {
+      final fakeRepo = _FakeAuthRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(fakeRepo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.applicantTheme,
+            home: const ResetPasswordPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Atur Kata Sandi Baru'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'baru12345');
+      await tester.enterText(find.byType(TextFormField).at(1), 'beda12345');
+      await tester.tap(find.text('Simpan Kata Sandi Baru'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Konfirmasi kata sandi tidak sama'), findsOneWidget);
+      expect(fakeRepo.lastUpdatedPassword, isNull);
+
+      await tester.enterText(find.byType(TextFormField).at(1), 'baru12345');
+      await tester.tap(find.text('Simpan Kata Sandi Baru'));
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.lastUpdatedPassword, 'baru12345');
+      expect(find.text('Kata Sandi Diperbarui'), findsOneWidget);
+      expect(find.text('Kembali ke Login'), findsOneWidget);
     });
 
     testWidgets('Super Admin login switches to Dark Theme and Logout returns to Login', (
@@ -1200,6 +1307,83 @@ void main() {
         await tester.tap(find.text('Audit Log'));
         await tester.pumpAndSettle();
         expect(find.text('Jejak Audit & Aktivitas Keamanan'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Super Admin short desktop viewport keeps sidebar Logout visible and SnackBar floating away from sidebar',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 500);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = _FakeSuperAdminRepository(
+          tenants: buildSampleTenants(),
+          recentJobs: buildSampleRecentJobs(),
+          auditLogs: buildSampleLogs(),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(
+                _FakeAuthRepository(
+                  loginResult: const AuthUser(
+                    id: 'admin-1',
+                    email: 'admin@karierhub.id',
+                    role: UserRole.superAdmin,
+                    fullName: 'admin',
+                  ),
+                ),
+              ),
+              superAdminRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'admin@karierhub.id',
+        );
+        await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
+        await tester.tap(find.text('Masuk'));
+        await tester.pumpAndSettle();
+
+        // Sidebar Logout button must stay fully inside the 500px viewport
+        final logoutFinder = find.byKey(const Key('super_admin_sidebar_logout'));
+        expect(logoutFinder, findsOneWidget);
+        final logoutRect = tester.getRect(logoutFinder);
+        expect(logoutRect.top, greaterThanOrEqualTo(0));
+        expect(logoutRect.bottom, lessThanOrEqualTo(500));
+
+        // Navigate to Verifikasi & Tenant and approve a tenant to trigger SnackBar
+        await tester.tap(find.text('Verifikasi & Tenant').first);
+        await tester.pumpAndSettle();
+
+        final approveButton = find.text('Setujui (Aktifkan)').first;
+        await tester.ensureVisible(approveButton);
+        await tester.tap(approveButton);
+        await tester.pumpAndSettle();
+
+        final snackBarFinder = find.byType(SnackBar);
+        expect(snackBarFinder, findsOneWidget);
+        final snackBarWidget = tester.widget<SnackBar>(snackBarFinder);
+        expect(snackBarWidget.behavior, SnackBarBehavior.floating);
+
+        final snackBarContentRect = tester.getRect(
+          find
+              .descendant(
+                of: snackBarFinder,
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        expect(snackBarContentRect.left, greaterThanOrEqualTo(264));
+        expect(snackBarContentRect.width, lessThanOrEqualTo(420.5));
+        expect(snackBarContentRect.overlaps(logoutRect), isFalse);
       },
     );
   });
