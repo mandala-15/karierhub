@@ -5,9 +5,15 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class SupabaseConfig {
   const SupabaseConfig._();
 
-  static const String url = 'https://kjdzlvnyufprjspanqob.supabase.co';
-  static const String anonKey =
-      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtqZHpsdm55dWZwcmpzcGFucW9iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyOTEyMzYsImV4cCI6MjExMTg2NzIzNn0.Bgu2tpXz7vOIThb6M9M3GVTwd8tgEr_2_xZezpNQ0Ow';
+  static const String url = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://kjdzlvnyufprjspanqob.supabase.co',
+  );
+  static const String anonKey = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+    defaultValue:
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtqZHpsdm55dWZwcmpzcGFucW9iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyOTEyMzYsImV4cCI6MjExMTg2NzIzNn0.Bgu2tpXz7vOIThb6M9M3GVTwd8tgEr_2_xZezpNQ0Ow',
+  );
 }
 
 /// Exposes the initialized [SupabaseClient] instance to Riverpod providers.
