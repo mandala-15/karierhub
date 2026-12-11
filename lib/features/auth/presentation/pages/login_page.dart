@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
@@ -36,21 +37,40 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }
 
   Future<void> _openForgotPasswordDialog() async {
-    final result = await showDialog<String>(
+    final result = await showDialog<({String email, String message})>(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) => _ForgotPasswordDialog(
         initialEmail: _emailController.text.trim(),
         emailValidator: _validateEmail,
       ),
     );
 
-    if (result != null && result.isNotEmpty && mounted) {
+    if (result != null && mounted) {
+      if (_emailController.text.trim().isEmpty && result.email.isNotEmpty) {
+        _emailController.text = result.email;
+      }
+      _passwordController.clear();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
-            content: Text(result),
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            content: Row(
+              children: [
+                const Icon(
+                  Icons.check_circle_outline_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(result.message)),
+              ],
+            ),
           ),
         );
     }
@@ -294,9 +314,18 @@ class _ForgotPasswordDialog extends ConsumerStatefulWidget {
 }
 
 class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
-  final _formKey = GlobalKey<FormState>();
+  final _step1FormKey = GlobalKey<FormState>();
+  final _step2FormKey = GlobalKey<FormState>();
   late final TextEditingController _emailCtrl;
-  bool _isSending = false;
+  final _otpCtrl = TextEditingController();
+  final _newPasswordCtrl = TextEditingController();
+  final _confirmPasswordCtrl = TextEditingController();
+
+  bool _otpSent = false;
+  bool _isBusy = false;
+  bool _obscureNewPassword = true;
+  bool _obscureConfirmPassword = true;
+  String? _infoMessage;
   String? _errorMessage;
 
   @override
@@ -308,27 +337,95 @@ class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
   @override
   void dispose() {
     _emailCtrl.dispose();
+    _otpCtrl.dispose();
+    _newPasswordCtrl.dispose();
+    _confirmPasswordCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _sendResetLink() async {
-    if (!_formKey.currentState!.validate()) return;
+  String? _validateOtp(String? value) {
+    final code = value?.trim() ?? '';
+    if (code.isEmpty) {
+      return 'Kode OTP wajib diisi';
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      return 'Masukkan 6 digit kode OTP';
+    }
+    return null;
+  }
+
+  String? _validateNewPassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Kata sandi baru wajib diisi';
+    }
+    if (value.length < 6) {
+      return 'Kata sandi minimal 6 karakter';
+    }
+    return null;
+  }
+
+  String? _validateConfirmPassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Konfirmasi kata sandi wajib diisi';
+    }
+    if (value != _newPasswordCtrl.text) {
+      return 'Konfirmasi kata sandi tidak sama';
+    }
+    return null;
+  }
+
+  Future<void> _sendOtp({bool isResend = false}) async {
+    if (!isResend && !_step1FormKey.currentState!.validate()) return;
 
     setState(() {
-      _isSending = true;
+      _isBusy = true;
       _errorMessage = null;
     });
 
+    final email = _emailCtrl.text.trim();
     final result = await ref
         .read(authControllerProvider.notifier)
-        .sendPasswordResetEmail(_emailCtrl.text.trim());
+        .sendPasswordResetEmail(email);
 
     if (!mounted) return;
     if (result.success) {
-      Navigator.of(context).pop(result.message);
+      setState(() {
+        _isBusy = false;
+        _otpSent = true;
+        _infoMessage = result.message;
+        _errorMessage = null;
+      });
     } else {
       setState(() {
-        _isSending = false;
+        _isBusy = false;
+        _errorMessage = result.message;
+      });
+    }
+  }
+
+  Future<void> _verifyAndResetPassword() async {
+    if (!_step2FormKey.currentState!.validate()) return;
+
+    setState(() {
+      _isBusy = true;
+      _errorMessage = null;
+    });
+
+    final email = _emailCtrl.text.trim();
+    final result = await ref
+        .read(authControllerProvider.notifier)
+        .verifyOtpAndUpdatePassword(
+          email: email,
+          otpCode: _otpCtrl.text.trim(),
+          newPassword: _newPasswordCtrl.text,
+        );
+
+    if (!mounted) return;
+    if (result.success) {
+      Navigator.of(context).pop((email: email, message: result.message));
+    } else {
+      setState(() {
+        _isBusy = false;
         _errorMessage = result.message;
       });
     }
@@ -345,69 +442,248 @@ class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
         children: [
           Icon(Icons.lock_reset_rounded, color: colorScheme.primary),
           const SizedBox(width: 10),
-          const Flexible(
+          Expanded(
             child: Text(
-              'Pemulihan Kata Sandi',
+              _otpSent ? 'Verifikasi OTP & Sandi Baru' : 'Pemulihan Kata Sandi',
               overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: colorScheme.primaryContainer,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              _otpSent ? '2/2' : '1/2',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onPrimaryContainer,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],
       ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Masukkan email terdaftar Anda. Kami akan mengirimkan tautan pemulihan kata sandi ke email tersebut.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 12),
-                _ErrorBanner(message: _errorMessage!),
-              ],
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _emailCtrl,
-                enabled: !_isSending,
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: TextInputAction.done,
-                onFieldSubmitted: (_) => _sendResetLink(),
-                decoration: const InputDecoration(
-                  labelText: 'Email Terdaftar',
-                  hintText: 'nama@perusahaan.com',
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
-                validator: widget.emailValidator,
-              ),
-            ],
-          ),
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          child: _otpSent ? _buildStep2Form(context) : _buildStep1Form(context),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _isSending ? null : () => Navigator.of(context).pop(),
-          child: const Text('Batal'),
-        ),
-        FilledButton(
-          onPressed: _isSending ? null : _sendResetLink,
-          child: _isSending
-              ? const SizedBox(
-                  height: 18,
-                  width: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
+      actions: _otpSent
+          ? [
+              TextButton(
+                onPressed: _isBusy
+                    ? null
+                    : () {
+                        setState(() {
+                          _otpSent = false;
+                          _errorMessage = null;
+                        });
+                      },
+                child: const Text('Ganti Email'),
+              ),
+              FilledButton(
+                onPressed: _isBusy ? null : _verifyAndResetPassword,
+                child: _isBusy
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Verifikasi & Ubah Kata Sandi'),
+              ),
+            ]
+          : [
+              TextButton(
+                onPressed: _isBusy ? null : () => Navigator.of(context).pop(),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: _isBusy ? null : _sendOtp,
+                child: _isBusy
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Kirim Kode OTP'),
+              ),
+            ],
+    );
+  }
+
+  Widget _buildStep1Form(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Form(
+      key: _step1FormKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Masukkan email terdaftar Anda. Kami akan mengirimkan kode OTP 6 digit untuk mengatur ulang kata sandi langsung di aplikasi.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            _ErrorBanner(message: _errorMessage!),
+          ],
+          const SizedBox(height: 16),
+          TextFormField(
+            key: const Key('forgot_password_email_field'),
+            controller: _emailCtrl,
+            enabled: !_isBusy,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _sendOtp(),
+            decoration: const InputDecoration(
+              labelText: 'Email Terdaftar',
+              hintText: 'nama@perusahaan.com',
+              prefixIcon: Icon(Icons.email_outlined),
+            ),
+            validator: widget.emailValidator,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStep2Form(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Form(
+      key: _step2FormKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colorScheme.primaryContainer.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.mark_email_read_outlined,
+                  size: 18,
+                  color: colorScheme.onPrimaryContainer,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _infoMessage ??
+                        'Masukkan kode OTP 6 digit yang dikirim ke ${_emailCtrl.text.trim()}.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                )
-              : const Text('Kirim Tautan'),
-        ),
-      ],
+                ),
+              ],
+            ),
+          ),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            _ErrorBanner(message: _errorMessage!),
+          ],
+          const SizedBox(height: 16),
+          TextFormField(
+            key: const Key('forgot_password_otp_field'),
+            controller: _otpCtrl,
+            enabled: !_isBusy,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.next,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            decoration: const InputDecoration(
+              labelText: 'Kode OTP (6 digit)',
+              hintText: 'Contoh: 123456',
+              prefixIcon: Icon(Icons.pin_outlined),
+            ),
+            validator: _validateOtp,
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            key: const Key('forgot_password_new_password_field'),
+            controller: _newPasswordCtrl,
+            enabled: !_isBusy,
+            obscureText: _obscureNewPassword,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: 'Kata Sandi Baru',
+              hintText: 'Minimal 6 karakter',
+              prefixIcon: const Icon(Icons.lock_outline_rounded),
+              suffixIcon: IconButton(
+                onPressed: _isBusy
+                    ? null
+                    : () => setState(
+                          () => _obscureNewPassword = !_obscureNewPassword,
+                        ),
+                icon: Icon(
+                  _obscureNewPassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+              ),
+            ),
+            validator: _validateNewPassword,
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            key: const Key('forgot_password_confirm_password_field'),
+            controller: _confirmPasswordCtrl,
+            enabled: !_isBusy,
+            obscureText: _obscureConfirmPassword,
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _verifyAndResetPassword(),
+            decoration: InputDecoration(
+              labelText: 'Konfirmasi Kata Sandi Baru',
+              hintText: 'Ulangi kata sandi baru',
+              prefixIcon: const Icon(Icons.verified_user_outlined),
+              suffixIcon: IconButton(
+                onPressed: _isBusy
+                    ? null
+                    : () => setState(
+                          () => _obscureConfirmPassword =
+                              !_obscureConfirmPassword,
+                        ),
+                icon: Icon(
+                  _obscureConfirmPassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+              ),
+            ),
+            validator: _validateConfirmPassword,
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _isBusy ? null : () => _sendOtp(isResend: true),
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Kirim Ulang Kode OTP'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

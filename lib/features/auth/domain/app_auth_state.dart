@@ -39,7 +39,6 @@ class AppAuthState {
     required this.status,
     this.user,
     this.isSubmitting = false,
-    this.isPasswordRecovery = false,
     this.errorMessage,
   });
 
@@ -47,12 +46,10 @@ class AppAuthState {
       : status = AppAuthStatus.initializing,
         user = null,
         isSubmitting = false,
-        isPasswordRecovery = false,
         errorMessage = null;
 
   const AppAuthState.unauthenticated({
     this.isSubmitting = false,
-    this.isPasswordRecovery = false,
     this.errorMessage,
   })  : status = AppAuthStatus.unauthenticated,
         user = null;
@@ -60,14 +57,12 @@ class AppAuthState {
   const AppAuthState.authenticated(
     AuthUser this.user, {
     this.isSubmitting = false,
-    this.isPasswordRecovery = false,
     this.errorMessage,
   }) : status = AppAuthStatus.authenticated;
 
   final AppAuthStatus status;
   final AuthUser? user;
   final bool isSubmitting;
-  final bool isPasswordRecovery;
   final String? errorMessage;
 
   bool get isInitializing => status == AppAuthStatus.initializing;
@@ -82,7 +77,6 @@ class AppAuthState {
     AuthUser? user,
     bool clearUser = false,
     bool? isSubmitting,
-    bool? isPasswordRecovery,
     String? errorMessage,
     bool clearError = false,
   }) {
@@ -90,7 +84,6 @@ class AppAuthState {
       status: status ?? this.status,
       user: clearUser ? null : (user ?? this.user),
       isSubmitting: isSubmitting ?? this.isSubmitting,
-      isPasswordRecovery: isPasswordRecovery ?? this.isPasswordRecovery,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }

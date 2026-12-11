@@ -8,7 +8,8 @@ import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show AuthChangeEvent, AuthException, AuthState;
 
 /// Provides the [AuthRepository] backed by the active Supabase client.
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
@@ -27,13 +28,7 @@ class AuthController extends Notifier<AppAuthState> {
   AppAuthState build() {
     _authSubscription?.cancel();
     _authSubscription = _repository.onAuthStateChange.listen((authState) {
-      if (authState.event == AuthChangeEvent.passwordRecovery) {
-        state = state.copyWith(
-          isPasswordRecovery: true,
-          isSubmitting: false,
-          clearError: true,
-        );
-      } else if (authState.event == AuthChangeEvent.signedOut) {
+      if (authState.event == AuthChangeEvent.signedOut) {
         state = const AppAuthState.unauthenticated();
       }
     });
@@ -234,7 +229,7 @@ class AuthController extends Notifier<AppAuthState> {
     }
   }
 
-  /// Sends a password reset link to [email] via Supabase Auth.
+  /// Step 1 (KF-03): Sends a 6-digit password recovery OTP to [email].
   Future<PasswordRecoveryResult> sendPasswordResetEmail(String email) async {
     final trimmedEmail = email.trim();
     try {
@@ -242,8 +237,10 @@ class AuthController extends Notifier<AppAuthState> {
       return PasswordRecoveryResult(
         success: true,
         message:
-            'Tautan pemulihan kata sandi telah dikirim ke $trimmedEmail. Periksa kotak masuk atau folder spam Anda.',
+            'Kode OTP 6 digit telah dikirim ke $trimmedEmail. Periksa kotak masuk atau folder spam Anda.',
       );
+    } on AuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
     } on AppAuthException catch (error) {
       return PasswordRecoveryResult(success: false, message: error.message);
     } catch (error) {
@@ -252,50 +249,34 @@ class AuthController extends Notifier<AppAuthState> {
     }
   }
 
-  /// Updates the user's password during a recovery flow and clears the
-  /// recovery session so the user can sign in cleanly with the new password.
-  Future<PasswordRecoveryResult> updatePassword(String newPassword) async {
-    state = state.copyWith(isSubmitting: true, clearError: true);
+  /// Step 2 (KF-03): Verifies the 6-digit email OTP (`OtpType.recovery`) and
+  /// updates the user's password via `auth.updateUser`.
+  Future<PasswordRecoveryResult> verifyOtpAndUpdatePassword({
+    required String email,
+    required String otpCode,
+    required String newPassword,
+  }) async {
     try {
-      await _repository.updatePassword(newPassword);
-      try {
-        await _repository.logout();
-      } catch (_) {}
+      await _repository.verifyOtpAndUpdatePassword(
+        email: email.trim(),
+        otpCode: otpCode.trim(),
+        newPassword: newPassword,
+      );
       if (ref.mounted) {
         state = const AppAuthState.unauthenticated();
       }
       return const PasswordRecoveryResult(
         success: true,
         message:
-            'Kata sandi baru berhasil disimpan. Silakan masuk menggunakan kata sandi baru Anda.',
+            'Kata sandi berhasil diperbarui! Silakan masuk menggunakan kata sandi baru Anda.',
       );
+    } on AuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
     } on AppAuthException catch (error) {
-      if (ref.mounted) {
-        state = state.copyWith(
-          isSubmitting: false,
-          errorMessage: error.message,
-        );
-      }
       return PasswordRecoveryResult(success: false, message: error.message);
     } catch (error) {
       final appError = AppAuthException.fromError(error);
-      if (ref.mounted) {
-        state = state.copyWith(
-          isSubmitting: false,
-          errorMessage: appError.message,
-        );
-      }
       return PasswordRecoveryResult(success: false, message: appError.message);
-    }
-  }
-
-  /// Exits the password recovery flow (e.g. when returning to Login).
-  void exitPasswordRecovery() {
-    if (state.isPasswordRecovery || state.errorMessage != null) {
-      state = state.copyWith(
-        isPasswordRecovery: false,
-        clearError: true,
-      );
     }
   }
 

@@ -219,32 +219,47 @@ class AuthRepository {
     }
   }
 
-  /// Sends a password recovery email via Supabase Auth.
-  Future<void> sendPasswordResetEmail(
-    String email, {
-    String? redirectTo,
-  }) async {
+  /// Sends a 6-digit password recovery OTP to [email] via Supabase Auth
+  /// without `redirectTo`, preserving raw [AuthException.message] on error.
+  Future<void> sendPasswordResetEmail(String email) async {
     final client = _requireClient();
     final trimmedEmail = email.trim();
 
     try {
-      await client.auth.resetPasswordForEmail(
-        trimmedEmail,
-        redirectTo: redirectTo,
-      );
+      await client.auth.resetPasswordForEmail(trimmedEmail);
+    } on AuthException catch (e) {
+      throw AppAuthException(e.message, originalError: e);
     } catch (error) {
       throw AppAuthException.fromError(error);
     }
   }
 
-  /// Updates the signed-in / recovery user's password via Supabase Auth.
-  Future<void> updatePassword(String newPassword) async {
+  /// Verifies the 6-digit recovery OTP (`OtpType.recovery`) and updates the
+  /// user's password via `auth.updateUser`, then signs out the temporary
+  /// recovery session so the user signs in cleanly on the Login screen.
+  Future<void> verifyOtpAndUpdatePassword({
+    required String email,
+    required String otpCode,
+    required String newPassword,
+  }) async {
     final client = _requireClient();
+    final trimmedEmail = email.trim();
+    final trimmedOtp = otpCode.trim();
 
     try {
+      await client.auth.verifyOTP(
+        email: trimmedEmail,
+        token: trimmedOtp,
+        type: OtpType.recovery,
+      );
       await client.auth.updateUser(
         UserAttributes(password: newPassword),
       );
+      try {
+        await client.auth.signOut();
+      } catch (_) {}
+    } on AuthException catch (e) {
+      throw AppAuthException(e.message, originalError: e);
     } catch (error) {
       throw AppAuthException.fromError(error);
     }
