@@ -15,7 +15,10 @@ import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_applicants_page.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_dashboard_page.dart';
 import 'package:karierhub/features/hrd/presentation/widgets/hrd_shell_scaffold.dart';
+import 'package:karierhub/features/super_admin/presentation/pages/super_admin_audit_logs_page.dart';
 import 'package:karierhub/features/super_admin/presentation/pages/super_admin_dashboard_page.dart';
+import 'package:karierhub/features/super_admin/presentation/pages/super_admin_tenants_page.dart';
+import 'package:karierhub/features/super_admin/presentation/widgets/super_admin_shell_scaffold.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Computes the redirect destination based on current authentication state,
@@ -161,10 +164,38 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: 'hrdPending',
         builder: (context, state) => const HrdPendingPage(),
       ),
-      GoRoute(
-        path: AppRoutes.adminDashboard,
-        name: 'adminDashboard',
-        builder: (context, state) => const SuperAdminDashboardPage(),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            SuperAdminShellScaffold(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.adminDashboard,
+                name: 'adminDashboard',
+                builder: (context, state) => const SuperAdminDashboardPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.adminTenants,
+                name: 'adminTenants',
+                builder: (context, state) => const SuperAdminTenantsPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.adminAuditLogs,
+                name: 'adminAuditLogs',
+                builder: (context, state) => const SuperAdminAuditLogsPage(),
+              ),
+            ],
+          ),
+        ],
       ),
     ],
   );

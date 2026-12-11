@@ -17,4 +17,6 @@ class AppRoutes {
 
   // Super Admin routes
   static const String adminDashboard = '/admin/dashboard';
+  static const String adminTenants = '/admin/tenants';
+  static const String adminAuditLogs = '/admin/audit-logs';
 }

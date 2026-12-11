@@ -119,3 +119,14 @@ class KeahlianColumns {
   static const String pelamarId = 'pelamar_id';
   static const String namaKeahlian = 'nama_keahlian';
 }
+
+class AuditLogColumns {
+  const AuditLogColumns._();
+
+  static const String idLog = 'id_log';
+  static const String penggunaId = 'pengguna_id';
+  static const String aksi = 'aksi';
+  static const String objekTerubah = 'objek_terubah';
+  static const String detail = 'detail';
+  static const String waktu = 'waktu';
+}

@@ -21,6 +21,12 @@ import 'package:karierhub/features/hrd/data/hrd_repository.dart';
 import 'package:karierhub/features/hrd/domain/hrd_applicant_item.dart';
 import 'package:karierhub/features/hrd/domain/hrd_job.dart';
 import 'package:karierhub/features/hrd/providers/hrd_providers.dart';
+import 'package:karierhub/features/super_admin/data/super_admin_repository.dart';
+import 'package:karierhub/features/super_admin/domain/admin_tenant_company.dart';
+import 'package:karierhub/features/super_admin/domain/admin_user_account.dart';
+import 'package:karierhub/features/super_admin/domain/audit_log_entry.dart';
+import 'package:karierhub/features/super_admin/domain/platform_metrics.dart';
+import 'package:karierhub/features/super_admin/providers/super_admin_providers.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeAuthRepository extends AuthRepository {
@@ -143,6 +149,144 @@ class _FakeHrdRepository extends HrdRepository {
     String? catatan,
   }) async =>
       newStatus.dbValue;
+}
+
+class _FakeSuperAdminRepository extends SuperAdminRepository {
+  _FakeSuperAdminRepository({
+    List<AdminTenantCompany>? tenants,
+    List<AdminUserAccount>? users,
+    List<AuditLogEntry>? auditLogs,
+    List<AdminRecentJob>? recentJobs,
+  })  : _tenants = List<AdminTenantCompany>.from(tenants ?? const []),
+        _users = List<AdminUserAccount>.from(users ?? const []),
+        _auditLogs = List<AuditLogEntry>.from(auditLogs ?? const []),
+        _recentJobs = List<AdminRecentJob>.from(recentJobs ?? const []),
+        super(null);
+
+  final List<AdminTenantCompany> _tenants;
+  final List<AdminUserAccount> _users;
+  final List<AuditLogEntry> _auditLogs;
+  final List<AdminRecentJob> _recentJobs;
+  final int totalApplicants = 42;
+  final int totalApplications = 128;
+
+  @override
+  Future<PlatformMetrics> fetchPlatformMetrics() async {
+    final activeCompanies =
+        _tenants.where((t) => t.status == CompanyStatus.active).length;
+    final pendingCompanies =
+        _tenants.where((t) => t.status == CompanyStatus.pending).length;
+    final inactiveCompanies = _tenants
+        .where(
+          (t) =>
+              t.status == CompanyStatus.rejected ||
+              t.status == CompanyStatus.suspended,
+        )
+        .length;
+    final activeJobs = _recentJobs.where((j) => j.status.isActive).length;
+    final activeUsers = _users.where((u) => u.statusAktif).length;
+
+    return PlatformMetrics(
+      totalCompanies: _tenants.length,
+      activeCompanies: activeCompanies,
+      pendingCompanies: pendingCompanies,
+      inactiveCompanies: inactiveCompanies,
+      totalApplicants: totalApplicants,
+      totalUsers: _users.length,
+      activeUsers: activeUsers,
+      totalJobs: _recentJobs.length,
+      activeJobs: activeJobs,
+      totalApplications: totalApplications,
+      recentCompanies: _tenants.take(5).toList(),
+      recentJobs: _recentJobs.take(6).toList(),
+      fetchedAt: DateTime(2026, 12, 11, 18, 30),
+    );
+  }
+
+  @override
+  Future<List<AdminTenantCompany>> fetchTenants() async =>
+      List<AdminTenantCompany>.from(_tenants);
+
+  @override
+  Future<AdminTenantCompany> updateTenantStatus({
+    required AdminTenantCompany tenant,
+    required CompanyStatus newStatus,
+    String? adminUserId,
+    String? reason,
+  }) async {
+    final updated = tenant.copyWith(
+      status: newStatus,
+      rawStatus: newStatus.dbValue,
+      diperbaruiPada: DateTime(2026, 12, 11, 19, 0),
+    );
+    final idx = _tenants.indexWhere((t) => t.perusahaanId == tenant.perusahaanId);
+    if (idx != -1) {
+      _tenants[idx] = updated;
+    }
+
+    final actionCode = switch (newStatus) {
+      CompanyStatus.active => tenant.status == CompanyStatus.pending
+          ? 'APPROVE_TENANT'
+          : 'REACTIVATE_TENANT',
+      CompanyStatus.rejected => 'REJECT_TENANT',
+      CompanyStatus.suspended => 'DEACTIVATE_TENANT',
+      CompanyStatus.pending => 'SET_PENDING_TENANT',
+    };
+
+    _auditLogs.insert(
+      0,
+      AuditLogEntry(
+        idLog: 'log-${_auditLogs.length + 1}',
+        penggunaId: adminUserId ?? 'admin-1',
+        actorEmail: 'admin@karierhub.id',
+        aksi: actionCode,
+        objekTerubah: 'perusahaan:${tenant.perusahaanId}',
+        detail: {
+          'nama_perusahaan': tenant.namaPerusahaan,
+          'status_lama': tenant.rawStatus,
+          'status_baru': newStatus.dbValue,
+          if (reason != null && reason.isNotEmpty) 'alasan': reason,
+        },
+        waktu: DateTime(2026, 12, 11, 19, 0),
+      ),
+    );
+
+    return updated;
+  }
+
+  @override
+  Future<List<AdminUserAccount>> fetchUsers() async =>
+      List<AdminUserAccount>.from(_users);
+
+  @override
+  Future<AdminUserAccount> updateUserActiveStatus({
+    required AdminUserAccount user,
+    required bool isActive,
+    String? adminUserId,
+  }) async {
+    final updated = user.copyWith(statusAktif: isActive);
+    final idx = _users.indexWhere((u) => u.penggunaId == user.penggunaId);
+    if (idx != -1) {
+      _users[idx] = updated;
+    }
+    _auditLogs.insert(
+      0,
+      AuditLogEntry(
+        idLog: 'log-${_auditLogs.length + 1}',
+        penggunaId: adminUserId ?? 'admin-1',
+        actorEmail: 'admin@karierhub.id',
+        aksi: isActive ? 'ACTIVATE_USER' : 'DEACTIVATE_USER',
+        objekTerubah: 'pengguna:${user.penggunaId}',
+        detail: {'email': user.email, 'status_aktif_baru': isActive},
+        waktu: DateTime(2026, 12, 11, 19, 5),
+      ),
+    );
+    return updated;
+  }
+
+  @override
+  Future<List<AuditLogEntry>> fetchAuditLogs({int limit = 150}) async =>
+      List<AuditLogEntry>.from(_auditLogs);
 }
 
 void main() {
@@ -335,6 +479,9 @@ void main() {
                 ),
               ),
             ),
+            superAdminRepositoryProvider.overrideWithValue(
+              _FakeSuperAdminRepository(),
+            ),
           ],
           child: const KarierHubApp(),
         ),
@@ -352,14 +499,15 @@ void main() {
       await tester.tap(find.text('Masuk'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Konsol Super Admin'), findsNWidgets(2));
-      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      expect(find.text('Monitoring Platform'), findsOneWidget);
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
       expect(
         Theme.of(tester.element(find.byWidget(scaffold))).brightness,
         Brightness.dark,
       );
+      expect(scaffold.backgroundColor, AppColors.superAdminBackground);
 
-      await tester.tap(find.text('Logout'));
+      await tester.tap(find.text('Logout').first);
       await tester.pumpAndSettle();
 
       expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
@@ -735,5 +883,324 @@ void main() {
       expect(find.text('Ekspor CSV (1)'), findsOneWidget);
       expect(find.text('Buka CV'), findsOneWidget);
     });
+  });
+
+  group('Super Admin module (Stage 5)', () {
+    List<AdminTenantCompany> buildSampleTenants() => [
+          AdminTenantCompany(
+            perusahaanId: 'comp-pending-1',
+            penggunaId: 'u-hrd-pending',
+            namaPerusahaan: 'PT Inovasi Masa Depan',
+            industri: 'Fintech',
+            status: CompanyStatus.pending,
+            rawStatus: 'pending',
+            ownerEmail: 'hrd@inovasi.co.id',
+            alamat: 'Jakarta Selatan',
+            dibuatPada: DateTime(2026, 12, 11),
+            jobCount: 0,
+          ),
+          AdminTenantCompany(
+            perusahaanId: 'comp-active-1',
+            penggunaId: 'u-hrd-active',
+            namaPerusahaan: 'PT Nusantara Digital',
+            industri: 'Teknologi Informasi',
+            status: CompanyStatus.active,
+            rawStatus: 'approved',
+            ownerEmail: 'hrd@nusantara.co.id',
+            alamat: 'Bandung',
+            dibuatPada: DateTime(2026, 12, 5),
+            jobCount: 3,
+          ),
+          AdminTenantCompany(
+            perusahaanId: 'comp-rejected-1',
+            penggunaId: 'u-hrd-rejected',
+            namaPerusahaan: 'CV Karya Fiktif',
+            industri: 'Perdagangan',
+            status: CompanyStatus.rejected,
+            rawStatus: 'ditolak',
+            ownerEmail: 'owner@fiktif.id',
+            dibuatPada: DateTime(2026, 12, 1),
+            jobCount: 0,
+          ),
+        ];
+
+    List<AdminRecentJob> buildSampleRecentJobs() => [
+          AdminRecentJob(
+            idLowongan: 'job-101',
+            perusahaanId: 'comp-active-1',
+            companyName: 'PT Nusantara Digital',
+            judul: 'Senior Flutter Architect',
+            lokasi: 'Jakarta',
+            jenisPekerjaan: 'Full-time',
+            status: JobVacancyStatus.active,
+            rawStatus: 'aktif',
+            dibuatPada: DateTime(2026, 12, 11),
+          ),
+        ];
+
+    List<AuditLogEntry> buildSampleLogs() => [
+          AuditLogEntry(
+            idLog: 'log-0',
+            penggunaId: 'admin-1',
+            actorEmail: 'admin@karierhub.id',
+            aksi: 'DEACTIVATE_TENANT',
+            objekTerubah: 'perusahaan:comp-rejected-1',
+            detail: const {
+              'nama_perusahaan': 'CV Karya Fiktif',
+              'alasan': 'Dokumen legalitas tidak valid',
+            },
+            waktu: DateTime.now().subtract(const Duration(hours: 2)),
+          ),
+          AuditLogEntry(
+            idLog: 'log-old',
+            penggunaId: 'admin-1',
+            actorEmail: 'admin@karierhub.id',
+            aksi: 'APPROVE_TENANT',
+            objekTerubah: 'perusahaan:comp-active-1',
+            detail: const {'nama_perusahaan': 'PT Nusantara Digital'},
+            waktu: DateTime.now().subtract(const Duration(days: 45)),
+          ),
+        ];
+
+    test('TenantStatusFilter and AuditLogEntry parse status, tone, and details cleanly', () {
+      expect(TenantStatusFilter.pending.matches(CompanyStatus.pending), isTrue);
+      expect(TenantStatusFilter.active.matches(CompanyStatus.active), isTrue);
+      expect(TenantStatusFilter.inactive.matches(CompanyStatus.rejected), isTrue);
+      expect(TenantStatusFilter.inactive.matches(CompanyStatus.suspended), isTrue);
+      expect(TenantStatusFilter.inactive.matches(CompanyStatus.active), isFalse);
+
+      final parsed = AuditLogEntry.fromMap({
+        'id_log': 'l-1',
+        'pengguna_id': 'admin-1',
+        'aksi': 'APPROVE_TENANT',
+        'objek_terubah': 'perusahaan:comp-1',
+        'detail': '{"nama_perusahaan": "PT Maju"}',
+        'waktu': '2026-12-11T10:00:00Z',
+        'pengguna': {'email': 'admin@karierhub.id', 'peran': 'super_admin'},
+      });
+
+      expect(parsed.actionLabel, 'Setujui Tenant');
+      expect(parsed.tone, AuditActionTone.positive);
+      expect(parsed.actorEmail, 'admin@karierhub.id');
+      expect(parsed.detail['nama_perusahaan'], 'PT Maju');
+    });
+
+    test('approving a pending tenant updates status and records an audit log', () async {
+      final repo = _FakeSuperAdminRepository(
+        tenants: buildSampleTenants(),
+        auditLogs: buildSampleLogs(),
+        recentJobs: buildSampleRecentJobs(),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          superAdminRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final initialTenants = await container.read(superAdminTenantsProvider.future);
+      expect(initialTenants.length, 3);
+      expect(container.read(pendingTenantsCountProvider), 1);
+
+      final pendingTenant = initialTenants.first;
+      await container.read(superAdminTenantsProvider.notifier).updateStatus(
+            tenant: pendingTenant,
+            newStatus: CompanyStatus.active,
+          );
+
+      final updatedTenants = container.read(superAdminTenantsProvider).asData!.value;
+      expect(
+        updatedTenants
+            .firstWhere((t) => t.perusahaanId == 'comp-pending-1')
+            .status,
+        CompanyStatus.active,
+      );
+      expect(container.read(pendingTenantsCountProvider), 0);
+
+      final logs = await container.read(superAdminAuditLogsProvider.future);
+      expect(logs.first.aksi, 'APPROVE_TENANT');
+      expect(logs.first.objekTerubah, 'perusahaan:comp-pending-1');
+    });
+
+    test('filteredAuditLogsProvider filters by action type, time range, and query', () async {
+      final repo = _FakeSuperAdminRepository(auditLogs: buildSampleLogs());
+      final container = ProviderContainer(
+        overrides: [
+          superAdminRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(superAdminAuditLogsProvider.future);
+      expect(container.read(filteredAuditLogsProvider).asData!.value.length, 2);
+
+      container
+          .read(auditLogTimeRangeProvider.notifier)
+          .setRange(AuditLogTimeRange.last7Days);
+      expect(container.read(filteredAuditLogsProvider).asData!.value.length, 1);
+
+      container
+          .read(auditLogTimeRangeProvider.notifier)
+          .setRange(AuditLogTimeRange.all);
+      container
+          .read(auditLogActionFilterProvider.notifier)
+          .setAction('APPROVE_TENANT');
+      final byAction = container.read(filteredAuditLogsProvider).asData!.value;
+      expect(byAction.length, 1);
+      expect(byAction.first.idLog, 'log-old');
+
+      container.read(auditLogActionFilterProvider.notifier).setAction(null);
+      container.read(auditLogSearchQueryProvider.notifier).setQuery('fiktif');
+      final byQuery = container.read(filteredAuditLogsProvider).asData!.value;
+      expect(byQuery.length, 1);
+      expect(byQuery.first.idLog, 'log-0');
+    });
+
+    testWidgets(
+      'Super Admin desktop layout (>=1280px) monitors metrics, verifies tenant, and shows audit log',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = _FakeSuperAdminRepository(
+          tenants: buildSampleTenants(),
+          recentJobs: buildSampleRecentJobs(),
+          auditLogs: buildSampleLogs(),
+          users: [
+            AdminUserAccount(
+              penggunaId: 'admin-1',
+              email: 'admin@karierhub.id',
+              role: UserRole.superAdmin,
+              statusAktif: true,
+              dibuatPada: DateTime(2026, 12, 1),
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(
+                _FakeAuthRepository(
+                  loginResult: const AuthUser(
+                    id: 'admin-1',
+                    email: 'admin@karierhub.id',
+                    role: UserRole.superAdmin,
+                    fullName: 'Super Admin KarierHub',
+                  ),
+                ),
+              ),
+              superAdminRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'admin@karierhub.id',
+        );
+        await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
+        await tester.tap(find.text('Masuk'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(NavigationRail), findsOneWidget);
+        expect(find.text('Konsol Super Admin'), findsOneWidget);
+        expect(find.text('Perusahaan Aktif'), findsOneWidget);
+        expect(find.text('Total Pelamar'), findsOneWidget);
+        expect(find.text('Lowongan Aktif'), findsOneWidget);
+        expect(find.text('Lamaran Masuk'), findsOneWidget);
+        expect(find.text('PT Inovasi Masa Depan'), findsOneWidget);
+        expect(find.text('Senior Flutter Architect'), findsOneWidget);
+
+        // Navigate to Verifikasi & Tenant
+        await tester.tap(find.text('Verifikasi & Tenant').first);
+        await tester.pumpAndSettle();
+
+        expect(find.text('PT Inovasi Masa Depan'), findsOneWidget);
+        expect(find.text('Pending (1)'), findsOneWidget);
+
+        // Filter Pending and approve PT Inovasi Masa Depan
+        await tester.tap(find.text('Pending (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('PT Nusantara Digital'), findsNothing);
+        expect(find.text('Setujui (Aktifkan)'), findsOneWidget);
+
+        await tester.tap(find.text('Setujui (Aktifkan)'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pending (0)'), findsOneWidget);
+
+        // Navigate to Audit Log & Keamanan and verify APPROVE_TENANT entry
+        await tester.tap(find.text('Audit Log & Keamanan').first);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Jejak Audit & Aktivitas Keamanan'), findsOneWidget);
+        expect(find.text('APPROVE_TENANT'), findsWidgets);
+        expect(find.text('perusahaan:comp-pending-1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Super Admin mobile layout (<840px) renders BottomNavigationBar with 3 destinations',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(420, 840);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(
+                _FakeAuthRepository(
+                  loginResult: const AuthUser(
+                    id: 'admin-1',
+                    email: 'admin@karierhub.id',
+                    role: UserRole.superAdmin,
+                    fullName: 'Super Admin',
+                  ),
+                ),
+              ),
+              superAdminRepositoryProvider.overrideWithValue(
+                _FakeSuperAdminRepository(
+                  tenants: buildSampleTenants(),
+                  recentJobs: buildSampleRecentJobs(),
+                  auditLogs: buildSampleLogs(),
+                ),
+              ),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'admin@karierhub.id',
+        );
+        await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
+        await tester.tap(find.text('Masuk'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(BottomNavigationBar), findsOneWidget);
+        expect(find.text('Monitoring'), findsOneWidget);
+        expect(find.text('Tenant'), findsOneWidget);
+        expect(find.text('Audit Log'), findsOneWidget);
+        expect(find.text('Logout'), findsOneWidget);
+
+        await tester.tap(find.text('Tenant'));
+        await tester.pumpAndSettle();
+        expect(find.text('PT Inovasi Masa Depan'), findsOneWidget);
+
+        await tester.tap(find.text('Audit Log'));
+        await tester.pumpAndSettle();
+        expect(find.text('Jejak Audit & Aktivitas Keamanan'), findsOneWidget);
+      },
+    );
   });
 }
