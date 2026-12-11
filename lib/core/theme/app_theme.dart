@@ -110,6 +110,18 @@ class AppTheme {
         color: AppColors.superAdminBorder,
         thickness: 1,
       ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.superAdminSurfaceVariant,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: AppColors.superAdminTextPrimary,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: AppColors.superAdminBorder),
+        ),
+        elevation: 6,
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.superAdminSurfaceVariant,

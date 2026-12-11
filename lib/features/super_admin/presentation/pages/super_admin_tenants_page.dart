@@ -8,6 +8,7 @@ import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:karierhub/features/super_admin/data/super_admin_repository.dart';
 import 'package:karierhub/features/super_admin/domain/admin_tenant_company.dart';
 import 'package:karierhub/features/super_admin/domain/admin_user_account.dart';
+import 'package:karierhub/features/super_admin/presentation/widgets/super_admin_snackbar.dart';
 import 'package:karierhub/features/super_admin/presentation/widgets/tenant_status_badge.dart';
 import 'package:karierhub/features/super_admin/providers/super_admin_providers.dart';
 import 'package:material_ui/material_ui.dart';
@@ -73,29 +74,20 @@ class _SuperAdminTenantsPageState extends ConsumerState<SuperAdminTenantsPage> {
             reason: reason,
           );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      showSuperAdminSnackBar(
+        context,
+        message:
             'Status "${updated.namaPerusahaan}" diubah menjadi ${updated.status.label} & dicatat ke Audit Log.',
-          ),
-          backgroundColor: AppColors.superAdminCard,
-        ),
       );
     } on SuperAdminRepositoryException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: AppColors.errorLight,
-        ),
-      );
+      showSuperAdminSnackBar(context, message: e.message, isError: true);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal memperbarui status tenant: $e'),
-          backgroundColor: AppColors.errorLight,
-        ),
+      showSuperAdminSnackBar(
+        context,
+        message: 'Gagal memperbarui status tenant: $e',
+        isError: true,
       );
     } finally {
       if (mounted) setState(() => _busyTenantId = null);
@@ -166,22 +158,14 @@ class _SuperAdminTenantsPageState extends ConsumerState<SuperAdminTenantsPage> {
           .read(superAdminUsersProvider.notifier)
           .toggleActive(account);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      showSuperAdminSnackBar(
+        context,
+        message:
             'Akun ${updated.email} kini ${updated.statusAktif ? 'Aktif' : 'Nonaktif'} & dicatat ke Audit Log.',
-          ),
-          backgroundColor: AppColors.superAdminCard,
-        ),
       );
     } on SuperAdminRepositoryException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: AppColors.errorLight,
-        ),
-      );
+      showSuperAdminSnackBar(context, message: e.message, isError: true);
     } finally {
       if (mounted) setState(() => _busyUserId = null);
     }
@@ -190,11 +174,10 @@ class _SuperAdminTenantsPageState extends ConsumerState<SuperAdminTenantsPage> {
   Future<void> _openDocumentUrl(String url) async {
     final launched = await openExternalUrl(url);
     if (!launched && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Tidak dapat membuka tautan dokumen legalitas.'),
-          backgroundColor: AppColors.errorLight,
-        ),
+      showSuperAdminSnackBar(
+        context,
+        message: 'Tidak dapat membuka tautan dokumen legalitas.',
+        isError: true,
       );
     }
   }
