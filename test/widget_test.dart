@@ -34,10 +34,12 @@ class _FakeAuthRepository extends AuthRepository {
   _FakeAuthRepository({
     this.loginResult,
     this.sendResetError,
+    this.verifyOtpError,
   }) : super(null);
 
   final AuthUser? loginResult;
   final Object? sendResetError;
+  final Object? verifyOtpError;
   String? lastResetEmail;
   String? lastVerifiedEmail;
   String? lastVerifiedOtp;
@@ -69,6 +71,7 @@ class _FakeAuthRepository extends AuthRepository {
     required String otpCode,
     required String newPassword,
   }) async {
+    if (verifyOtpError != null) throw verifyOtpError!;
     lastVerifiedEmail = email.trim();
     lastVerifiedOtp = otpCode.trim();
     lastUpdatedPassword = newPassword;
@@ -607,6 +610,54 @@ void main() {
 
         expect(find.byType(AlertDialog), findsOneWidget);
         expect(find.text(rawAuthMessage), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Forgot Password Step 2 displays raw AuthException.message when OTP verification fails',
+      (WidgetTester tester) async {
+        const invalidOtpMsg = 'Token has expired or is invalid';
+        final fakeRepo = _FakeAuthRepository(
+          verifyOtpError: const AuthException(invalidOtpMsg),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeRepo),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Lupa Kata Sandi?'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_email_field')),
+          'pelamar@karierhub.id',
+        );
+        await tester.tap(find.text('Kirim Kode OTP'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_otp_field')),
+          '999999',
+        );
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_new_password_field')),
+          'baru12345',
+        );
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_confirm_password_field')),
+          'baru12345',
+        );
+        await tester.tap(find.text('Verifikasi & Ubah Kata Sandi'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text(invalidOtpMsg), findsOneWidget);
       },
     );
 

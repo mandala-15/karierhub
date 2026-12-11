@@ -473,6 +473,10 @@ class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
       actions: _otpSent
           ? [
               TextButton(
+                onPressed: _isBusy ? null : () => Navigator.of(context).pop(),
+                child: const Text('Batal'),
+              ),
+              TextButton(
                 onPressed: _isBusy
                     ? null
                     : () {

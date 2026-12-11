@@ -247,11 +247,14 @@ class AuthRepository {
     final trimmedOtp = otpCode.trim();
 
     try {
-      await client.auth.verifyOTP(
-        email: trimmedEmail,
-        token: trimmedOtp,
-        type: OtpType.recovery,
-      );
+      final activeEmail = client.auth.currentSession?.user.email?.toLowerCase();
+      if (activeEmail != trimmedEmail.toLowerCase()) {
+        await client.auth.verifyOTP(
+          email: trimmedEmail,
+          token: trimmedOtp,
+          type: OtpType.recovery,
+        );
+      }
       await client.auth.updateUser(
         UserAttributes(password: newPassword),
       );
