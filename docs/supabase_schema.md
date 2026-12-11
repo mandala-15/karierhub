@@ -39,9 +39,10 @@ Dokumen ini menjadi acuan tunggal nama tabel dan nama kolom asli di Supabase unt
 | `dibuat_pada` | `timestamp with time zone` | Waktu dibuat |
 | `diperbarui_pada` | `timestamp with time zone` | Waktu diperbarui |
 
-> **Catatan RLS & Enum:**
+> **Catatan RLS, Enum & RPC:**
 > - Enum yang teridentifikasi: `peran_pengguna` (`pelamar`, `hrd`, `super_admin`), `status_perusahaan` (`pending`, `approved`, ...), `status_lowongan` (`aktif`, ...), `status_lamaran` (`diajukan`, ...).
 > - Helper function RLS: `get_my_role()`, `get_my_perusahaan_id()`, `get_my_pelamar_id()`.
+> - RPC Pemulihan Kata Sandi (KF-03): `cek_akun_pemulihan(p_nama_lengkap text, p_email text) RETURNS boolean` — memvalidasi kecocokan nama lengkap dan email terdaftar sebelum mengirim kode OTP pemulihan.
 > - Tabel `pengguna` hanya mengizinkan `INSERT` (bukan `UPDATE`) untuk non-Super Admin saat registrasi (`pengguna_id = auth.uid()`), sehingga registrasi harus menggunakan `.insert()`, bukan `.upsert()`.
 
 ## 4. `lowongan_pekerjaan`

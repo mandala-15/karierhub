@@ -229,10 +229,26 @@ class AuthController extends Notifier<AppAuthState> {
     }
   }
 
-  /// Step 1 (KF-03): Sends a 6-digit password recovery OTP to [email].
-  Future<PasswordRecoveryResult> sendPasswordResetEmail(String email) async {
+  /// Step 1 (KF-03): Validates `namaLengkap` + `email` via RPC
+  /// `cek_akun_pemulihan`, then sends a 6-digit recovery OTP to [email].
+  Future<PasswordRecoveryResult> validateAccountAndSendRecoveryOtp({
+    required String namaLengkap,
+    required String email,
+  }) async {
     final trimmedEmail = email.trim();
     try {
+      final isMatched = await _repository.checkRecoveryAccount(
+        namaLengkap: namaLengkap.trim(),
+        email: trimmedEmail,
+      );
+      if (!isMatched) {
+        return const PasswordRecoveryResult(
+          success: false,
+          message:
+              'Nama lengkap dan email tidak cocok atau tidak terdaftar. Periksa kembali data Anda.',
+        );
+      }
+
       await _repository.sendPasswordResetEmail(trimmedEmail);
       return PasswordRecoveryResult(
         success: true,
@@ -249,26 +265,65 @@ class AuthController extends Notifier<AppAuthState> {
     }
   }
 
-  /// Step 2 (KF-03): Verifies the 6-digit email OTP (`OtpType.recovery`) and
-  /// updates the user's password via `auth.updateUser`.
-  Future<PasswordRecoveryResult> verifyOtpAndUpdatePassword({
+  /// Resends a 6-digit password recovery OTP to an already-validated [email].
+  Future<PasswordRecoveryResult> resendRecoveryOtp(String email) async {
+    final trimmedEmail = email.trim();
+    try {
+      await _repository.sendPasswordResetEmail(trimmedEmail);
+      return PasswordRecoveryResult(
+        success: true,
+        message:
+            'Kode OTP 6 digit baru telah dikirim ulang ke $trimmedEmail.',
+      );
+    } on AuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
+    } on AppAuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
+    } catch (error) {
+      final appError = AppAuthException.fromError(error);
+      return PasswordRecoveryResult(success: false, message: appError.message);
+    }
+  }
+
+  /// Step 2 (KF-03): Verifies the 6-digit email OTP (`OtpType.recovery`).
+  Future<PasswordRecoveryResult> verifyRecoveryOtp({
     required String email,
     required String otpCode,
-    required String newPassword,
   }) async {
     try {
-      await _repository.verifyOtpAndUpdatePassword(
+      await _repository.verifyRecoveryOtp(
         email: email.trim(),
         otpCode: otpCode.trim(),
-        newPassword: newPassword,
       );
+      return const PasswordRecoveryResult(
+        success: true,
+        message:
+            'Kode OTP terverifikasi. Silakan buat kata sandi baru untuk akun Anda.',
+      );
+    } on AuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
+    } on AppAuthException catch (error) {
+      return PasswordRecoveryResult(success: false, message: error.message);
+    } catch (error) {
+      final appError = AppAuthException.fromError(error);
+      return PasswordRecoveryResult(success: false, message: appError.message);
+    }
+  }
+
+  /// Step 3 (KF-03): Saves the new password via `auth.updateUser` and signs out
+  /// so the user logs in cleanly with the new password.
+  Future<PasswordRecoveryResult> saveNewPasswordAndSignOut(
+    String newPassword,
+  ) async {
+    try {
+      await _repository.updatePasswordAndSignOut(newPassword);
       if (ref.mounted) {
         state = const AppAuthState.unauthenticated();
       }
       return const PasswordRecoveryResult(
         success: true,
         message:
-            'Kata sandi berhasil diperbarui! Silakan masuk menggunakan kata sandi baru Anda.',
+            'Kata sandi berhasil diperbarui. Silakan masuk menggunakan kata sandi baru Anda.',
       );
     } on AuthException catch (error) {
       return PasswordRecoveryResult(success: false, message: error.message);

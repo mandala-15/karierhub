@@ -33,17 +33,23 @@ import 'package:material_ui/material_ui.dart';
 class _FakeAuthRepository extends AuthRepository {
   _FakeAuthRepository({
     this.loginResult,
+    this.recoveryAccountMatched = true,
     this.sendResetError,
     this.verifyOtpError,
   }) : super(null);
 
   final AuthUser? loginResult;
+  final bool recoveryAccountMatched;
   final Object? sendResetError;
   final Object? verifyOtpError;
+  String? lastCheckedName;
+  String? lastCheckedEmail;
   String? lastResetEmail;
+  int sendResetCount = 0;
   String? lastVerifiedEmail;
   String? lastVerifiedOtp;
   String? lastUpdatedPassword;
+  bool signedOutAfterUpdate = false;
 
   @override
   Future<AuthUser> loginWithEmail({
@@ -60,21 +66,36 @@ class _FakeAuthRepository extends AuthRepository {
   }
 
   @override
-  Future<void> sendPasswordResetEmail(String email) async {
-    if (sendResetError != null) throw sendResetError!;
-    lastResetEmail = email.trim();
+  Future<bool> checkRecoveryAccount({
+    required String namaLengkap,
+    required String email,
+  }) async {
+    lastCheckedName = namaLengkap.trim();
+    lastCheckedEmail = email.trim();
+    return recoveryAccountMatched;
   }
 
   @override
-  Future<void> verifyOtpAndUpdatePassword({
+  Future<void> sendPasswordResetEmail(String email) async {
+    if (sendResetError != null) throw sendResetError!;
+    lastResetEmail = email.trim();
+    sendResetCount++;
+  }
+
+  @override
+  Future<void> verifyRecoveryOtp({
     required String email,
     required String otpCode,
-    required String newPassword,
   }) async {
     if (verifyOtpError != null) throw verifyOtpError!;
     lastVerifiedEmail = email.trim();
     lastVerifiedOtp = otpCode.trim();
+  }
+
+  @override
+  Future<void> updatePasswordAndSignOut(String newPassword) async {
     lastUpdatedPassword = newPassword;
+    signedOutAfterUpdate = true;
   }
 
   @override
@@ -493,9 +514,9 @@ void main() {
     });
 
     testWidgets(
-      'Forgot Password 2-step 6-digit OTP flow verifies OTP, updates password, and shows floating SnackBar',
+      'Forgot Password 3-step flow validates name+email via RPC, verifies OTP, saves new password, and shows floating SnackBar',
       (WidgetTester tester) async {
-        final fakeRepo = _FakeAuthRepository();
+        final fakeRepo = _FakeAuthRepository(recoveryAccountMatched: true);
 
         await tester.pumpWidget(
           ProviderScope(
@@ -507,14 +528,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Step 1: Open dialog & send OTP
+        // Step 1: Name + Email validation -> Send OTP
         expect(find.text('Lupa Kata Sandi?'), findsOneWidget);
         await tester.tap(find.text('Lupa Kata Sandi?'));
         await tester.pumpAndSettle();
 
         expect(find.text('Pemulihan Kata Sandi'), findsOneWidget);
-        expect(find.text('1/2'), findsOneWidget);
+        expect(find.text('1/3'), findsOneWidget);
 
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_name_field')),
+          'Budi Santoso',
+        );
         await tester.enterText(
           find.byKey(const Key('forgot_password_email_field')),
           'pelamar@karierhub.id',
@@ -522,17 +547,41 @@ void main() {
         await tester.tap(find.text('Kirim Kode OTP'));
         await tester.pumpAndSettle();
 
+        expect(fakeRepo.lastCheckedName, 'Budi Santoso');
+        expect(fakeRepo.lastCheckedEmail, 'pelamar@karierhub.id');
         expect(fakeRepo.lastResetEmail, 'pelamar@karierhub.id');
+        expect(fakeRepo.sendResetCount, 1);
 
-        // Step 2: Form switches in-place to 6-digit OTP + new password
-        expect(find.text('Verifikasi OTP & Sandi Baru'), findsOneWidget);
-        expect(find.text('2/2'), findsOneWidget);
+        // Step 2: 6-digit OTP verification + Resend option
+        expect(find.text('Verifikasi Kode OTP'), findsOneWidget);
+        expect(find.text('2/3'), findsOneWidget);
 
-        // Validate 6-digit OTP & password confirmation mismatch
+        await tester.tap(find.text('Kirim Ulang Kode'));
+        await tester.pumpAndSettle();
+        expect(fakeRepo.sendResetCount, 2);
+
         await tester.enterText(
           find.byKey(const Key('forgot_password_otp_field')),
           '123',
         );
+        await tester.tap(find.text('Verifikasi OTP'));
+        await tester.pumpAndSettle();
+        expect(find.text('Masukkan 6 digit kode OTP'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_otp_field')),
+          '654321',
+        );
+        await tester.tap(find.text('Verifikasi OTP'));
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.lastVerifiedEmail, 'pelamar@karierhub.id');
+        expect(fakeRepo.lastVerifiedOtp, '654321');
+
+        // Step 3: New password + confirmation -> updateUser & signOut
+        expect(find.text('Kata Sandi Baru'), findsWidgets);
+        expect(find.text('3/3'), findsOneWidget);
+
         await tester.enterText(
           find.byKey(const Key('forgot_password_new_password_field')),
           'baru12345',
@@ -541,28 +590,20 @@ void main() {
           find.byKey(const Key('forgot_password_confirm_password_field')),
           'beda12345',
         );
-        await tester.tap(find.text('Verifikasi & Ubah Kata Sandi'));
+        await tester.tap(find.text('Simpan Kata Sandi Baru'));
         await tester.pumpAndSettle();
-
-        expect(find.text('Masukkan 6 digit kode OTP'), findsOneWidget);
         expect(find.text('Konfirmasi kata sandi tidak sama'), findsOneWidget);
-        expect(fakeRepo.lastVerifiedOtp, isNull);
+        expect(fakeRepo.lastUpdatedPassword, isNull);
 
-        // Enter valid 6-digit OTP & matching password
-        await tester.enterText(
-          find.byKey(const Key('forgot_password_otp_field')),
-          '654321',
-        );
         await tester.enterText(
           find.byKey(const Key('forgot_password_confirm_password_field')),
           'baru12345',
         );
-        await tester.tap(find.text('Verifikasi & Ubah Kata Sandi'));
+        await tester.tap(find.text('Simpan Kata Sandi Baru'));
         await tester.pumpAndSettle();
 
-        expect(fakeRepo.lastVerifiedEmail, 'pelamar@karierhub.id');
-        expect(fakeRepo.lastVerifiedOtp, '654321');
         expect(fakeRepo.lastUpdatedPassword, 'baru12345');
+        expect(fakeRepo.signedOutAfterUpdate, isTrue);
         expect(find.byType(AlertDialog), findsNothing);
         expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
 
@@ -580,11 +621,50 @@ void main() {
     );
 
     testWidgets(
+      'Forgot Password Step 1 stops and shows error when cek_akun_pemulihan returns false',
+      (WidgetTester tester) async {
+        final fakeRepo = _FakeAuthRepository(recoveryAccountMatched: false);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeRepo),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Lupa Kata Sandi?'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_name_field')),
+          'Nama Salah',
+        );
+        await tester.enterText(
+          find.byKey(const Key('forgot_password_email_field')),
+          'pelamar@karierhub.id',
+        );
+        await tester.tap(find.text('Kirim Kode OTP'));
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.lastResetEmail, isNull);
+        expect(find.text('1/3'), findsOneWidget);
+        expect(
+          find.textContaining('Nama lengkap dan email tidak cocok'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
       'Forgot Password dialog displays raw AuthException.message directly in UI',
       (WidgetTester tester) async {
         const rawAuthMessage =
             'For security purposes, you can only request this after 45 seconds.';
         final fakeRepo = _FakeAuthRepository(
+          recoveryAccountMatched: true,
           sendResetError: const AuthException(rawAuthMessage),
         );
 
@@ -602,6 +682,10 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.enterText(
+          find.byKey(const Key('forgot_password_name_field')),
+          'Budi Santoso',
+        );
+        await tester.enterText(
           find.byKey(const Key('forgot_password_email_field')),
           'pelamar@karierhub.id',
         );
@@ -618,6 +702,7 @@ void main() {
       (WidgetTester tester) async {
         const invalidOtpMsg = 'Token has expired or is invalid';
         final fakeRepo = _FakeAuthRepository(
+          recoveryAccountMatched: true,
           verifyOtpError: const AuthException(invalidOtpMsg),
         );
 
@@ -635,28 +720,26 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.enterText(
+          find.byKey(const Key('forgot_password_name_field')),
+          'Budi Santoso',
+        );
+        await tester.enterText(
           find.byKey(const Key('forgot_password_email_field')),
           'pelamar@karierhub.id',
         );
         await tester.tap(find.text('Kirim Kode OTP'));
         await tester.pumpAndSettle();
 
+        expect(find.text('2/3'), findsOneWidget);
         await tester.enterText(
           find.byKey(const Key('forgot_password_otp_field')),
           '999999',
         );
-        await tester.enterText(
-          find.byKey(const Key('forgot_password_new_password_field')),
-          'baru12345',
-        );
-        await tester.enterText(
-          find.byKey(const Key('forgot_password_confirm_password_field')),
-          'baru12345',
-        );
-        await tester.tap(find.text('Verifikasi & Ubah Kata Sandi'));
+        await tester.tap(find.text('Verifikasi OTP'));
         await tester.pumpAndSettle();
 
         expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text('2/3'), findsOneWidget);
         expect(find.text(invalidOtpMsg), findsOneWidget);
       },
     );

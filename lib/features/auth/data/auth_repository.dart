@@ -219,8 +219,32 @@ class AuthRepository {
     }
   }
 
-  /// Sends a 6-digit password recovery OTP to [email] via Supabase Auth
-  /// without `redirectTo`, preserving raw [AuthException.message] on error.
+  /// Step 1a (KF-03): Validates full name and registered email via Supabase
+  /// RPC `cek_akun_pemulihan`.
+  Future<bool> checkRecoveryAccount({
+    required String namaLengkap,
+    required String email,
+  }) async {
+    final client = _requireClient();
+    try {
+      final result = await client.rpc(
+        'cek_akun_pemulihan',
+        params: {
+          'p_nama_lengkap': namaLengkap.trim(),
+          'p_email': email.trim(),
+        },
+      );
+      return result == true;
+    } on AuthException catch (e) {
+      throw AppAuthException(e.message, originalError: e);
+    } catch (error) {
+      throw AppAuthException.fromError(error);
+    }
+  }
+
+  /// Step 1b / Resend (KF-03): Sends a 6-digit password recovery OTP to
+  /// [email] via Supabase Auth without `redirectTo`, preserving raw
+  /// [AuthException.message] on error.
   Future<void> sendPasswordResetEmail(String email) async {
     final client = _requireClient();
     final trimmedEmail = email.trim();
@@ -234,33 +258,37 @@ class AuthRepository {
     }
   }
 
-  /// Verifies the 6-digit recovery OTP (`OtpType.recovery`) and updates the
-  /// user's password via `auth.updateUser`, then signs out the temporary
-  /// recovery session so the user signs in cleanly on the Login screen.
-  Future<void> verifyOtpAndUpdatePassword({
+  /// Step 2 (KF-03): Verifies the 6-digit recovery OTP (`OtpType.recovery`),
+  /// preserving raw [AuthException.message] on invalid/expired codes.
+  Future<void> verifyRecoveryOtp({
     required String email,
     required String otpCode,
-    required String newPassword,
   }) async {
     final client = _requireClient();
-    final trimmedEmail = email.trim();
-    final trimmedOtp = otpCode.trim();
 
     try {
-      final activeEmail = client.auth.currentSession?.user.email?.toLowerCase();
-      if (activeEmail != trimmedEmail.toLowerCase()) {
-        await client.auth.verifyOTP(
-          email: trimmedEmail,
-          token: trimmedOtp,
-          type: OtpType.recovery,
-        );
-      }
+      await client.auth.verifyOTP(
+        email: email.trim(),
+        token: otpCode.trim(),
+        type: OtpType.recovery,
+      );
+    } on AuthException catch (e) {
+      throw AppAuthException(e.message, originalError: e);
+    } catch (error) {
+      throw AppAuthException.fromError(error);
+    }
+  }
+
+  /// Step 3 (KF-03): Saves the new password via `auth.updateUser` and signs out
+  /// the temporary recovery session so the user signs in cleanly on Login.
+  Future<void> updatePasswordAndSignOut(String newPassword) async {
+    final client = _requireClient();
+
+    try {
       await client.auth.updateUser(
         UserAttributes(password: newPassword),
       );
-      try {
-        await client.auth.signOut();
-      } catch (_) {}
+      await client.auth.signOut();
     } on AuthException catch (e) {
       throw AppAuthException(e.message, originalError: e);
     } catch (error) {
