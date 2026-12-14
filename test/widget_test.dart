@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:karierhub/app.dart';
+import 'package:karierhub/core/config/remember_me_local_storage.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
 import 'package:karierhub/core/router/app_router.dart';
 import 'package:karierhub/core/theme/app_colors.dart';
@@ -17,7 +18,8 @@ import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthException;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show AuthException, LocalStorage;
 import 'package:karierhub/features/hrd/data/hrd_repository.dart';
 import 'package:karierhub/features/hrd/domain/hrd_applicant_item.dart';
 import 'package:karierhub/features/hrd/domain/hrd_job.dart';
@@ -29,6 +31,29 @@ import 'package:karierhub/features/super_admin/domain/audit_log_entry.dart';
 import 'package:karierhub/features/super_admin/domain/platform_metrics.dart';
 import 'package:karierhub/features/super_admin/providers/super_admin_providers.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _InMemoryLocalStorage extends LocalStorage {
+  String? _token;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<bool> hasAccessToken() async => _token != null;
+
+  @override
+  Future<String?> accessToken() async => _token;
+
+  @override
+  Future<void> removePersistedSession() async {
+    _token = null;
+  }
+
+  @override
+  Future<void> persistSession(String persistSessionString) async {
+    _token = persistSessionString;
+  }
+}
 
 class _FakeAuthRepository extends AuthRepository {
   _FakeAuthRepository({
@@ -50,12 +75,15 @@ class _FakeAuthRepository extends AuthRepository {
   String? lastVerifiedOtp;
   String? lastUpdatedPassword;
   bool signedOutAfterUpdate = false;
+  bool? lastRememberMe;
 
   @override
   Future<AuthUser> loginWithEmail({
     required String email,
     required String password,
+    bool rememberMe = false,
   }) async {
+    lastRememberMe = rememberMe;
     return loginResult ??
         AuthUser(
           id: 'user-1',
@@ -350,6 +378,8 @@ void main() {
 
       expect(resolveAuthRedirect(unauth, AppRoutes.login), isNull);
       expect(resolveAuthRedirect(unauth, AppRoutes.register), isNull);
+      expect(resolveAuthRedirect(unauth, AppRoutes.registerApplicant), isNull);
+      expect(resolveAuthRedirect(unauth, AppRoutes.registerCompany), isNull);
       expect(
         resolveAuthRedirect(unauth, AppRoutes.applicantDashboard),
         AppRoutes.login,
@@ -483,7 +513,7 @@ void main() {
       );
     });
 
-    testWidgets('renders Login page and navigates to Dual-Portal Register tabs', (
+    testWidgets('renders Login page and navigates to separate Pelamar & Perusahaan registration links', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(
@@ -495,8 +525,12 @@ void main() {
 
       expect(find.text('KarierHub'), findsOneWidget);
       expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
+      expect(find.text('Ingat saya'), findsOneWidget);
+      expect(find.text('Daftar Pelamar'), findsOneWidget);
+      expect(find.text('Daftar Perusahaan'), findsOneWidget);
 
-      await tester.tap(find.text('Daftar Sekarang'));
+      // Direct link to Pelamar registration opens Pelamar tab
+      await tester.tap(find.byKey(const Key('login_register_applicant_button')));
       await tester.pumpAndSettle();
 
       expect(find.text('Daftar Akun KarierHub'), findsOneWidget);
@@ -504,13 +538,107 @@ void main() {
       expect(find.text('Perusahaan (HRD)'), findsOneWidget);
       expect(find.text('Nama Lengkap'), findsOneWidget);
 
-      await tester.tap(find.text('Perusahaan (HRD)'));
+      // Return to Login and test direct link to Perusahaan registration
+      final backToLoginFinder = find.text('Masuk');
+      await tester.ensureVisible(backToLoginFinder);
+      await tester.tap(backToLoginFinder);
       await tester.pumpAndSettle();
 
+      expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('login_register_company_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Daftar Akun KarierHub'), findsOneWidget);
       expect(find.text('Nama Perusahaan'), findsOneWidget);
       expect(find.text('Bidang Industri'), findsOneWidget);
       expect(find.text('Nama PIC HRD'), findsOneWidget);
       expect(find.text('Email Kerja'), findsOneWidget);
+    });
+
+    testWidgets(
+      'Login Remember Me checkbox passes opt-in session persistence flag to AuthRepository',
+      (WidgetTester tester) async {
+        final fakeRepo = _FakeAuthRepository(
+          loginResult: const AuthUser(
+            id: 'admin-1',
+            email: 'admin@karierhub.id',
+            role: UserRole.superAdmin,
+            fullName: 'Admin Utama',
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeRepo),
+              superAdminRepositoryProvider.overrideWithValue(
+                _FakeSuperAdminRepository(),
+              ),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final checkboxFinder = find.byKey(const Key('login_remember_me_checkbox'));
+        expect(checkboxFinder, findsOneWidget);
+        expect(tester.widget<Checkbox>(checkboxFinder).value, isFalse);
+
+        // Toggle "Ingat saya" ON before logging in
+        await tester.tap(checkboxFinder);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Checkbox>(checkboxFinder).value, isTrue);
+
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'admin@karierhub.id',
+        );
+        await tester.enterText(
+          find.byType(TextFormField).at(1),
+          'secret123',
+        );
+        await tester.tap(find.text('Masuk'));
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.lastRememberMe, isTrue);
+      },
+    );
+
+    test('RememberMeLocalStorage enforces secure session persistence policy', () async {
+      final delegate = _InMemoryLocalStorage();
+      final storage = RememberMeLocalStorage(delegate: delegate);
+      await storage.initialize();
+
+      // Default (rememberMe = false): session is NOT persisted to disk
+      expect(storage.persistSessionEnabled, isFalse);
+      await storage.persistSession('{"access_token":"ephemeral"}');
+      expect(await storage.hasAccessToken(), isFalse);
+      expect(await storage.accessToken(), isNull);
+
+      // Enable Remember Me: session IS persisted to delegate storage
+      await storage.setPersistSessionEnabled(true);
+      await storage.persistSession('{"access_token":"persisted"}');
+      expect(await storage.hasAccessToken(), isTrue);
+      expect(await storage.accessToken(), '{"access_token":"persisted"}');
+
+      // Re-initializing with an existing persisted token keeps persistence enabled
+      final restartedStorage = RememberMeLocalStorage(delegate: delegate);
+      await restartedStorage.initialize();
+      expect(restartedStorage.persistSessionEnabled, isTrue);
+      expect(await restartedStorage.hasAccessToken(), isTrue);
+
+      // Disabling Remember Me immediately wipes persisted session
+      await restartedStorage.setPersistSessionEnabled(false);
+      expect(await restartedStorage.hasAccessToken(), isFalse);
+      expect(await restartedStorage.accessToken(), isNull);
+
+      // Logout clears any persisted token and resets flag
+      await restartedStorage.setPersistSessionEnabled(true);
+      await restartedStorage.persistSession('{"access_token":"persisted-2"}');
+      await restartedStorage.removePersistedSession();
+      expect(restartedStorage.persistSessionEnabled, isFalse);
+      expect(await restartedStorage.hasAccessToken(), isFalse);
     });
 
     testWidgets(

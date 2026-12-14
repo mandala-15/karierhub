@@ -323,7 +323,7 @@ class _ApplicantProfilePageState extends ConsumerState<ApplicantProfilePage> {
     final descCtrl = TextEditingController();
     DateTime startDate = DateTime(DateTime.now().year - 1, DateTime.now().month);
     DateTime? endDate;
-    var isCurrent = true;
+    bool isCurrent = true;
     var isSaving = false;
 
     await showDialog<void>(
@@ -391,10 +391,11 @@ class _ApplicantProfilePageState extends ConsumerState<ApplicantProfilePage> {
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
                       title: const Text('Masih aktif sampai sekarang'),
+                      tristate: false,
                       value: isCurrent,
                       onChanged: (val) {
                         setDialogState(() {
-                          isCurrent = val ?? true;
+                          isCurrent = val ?? false;
                           if (isCurrent) {
                             endDate = null;
                           } else {

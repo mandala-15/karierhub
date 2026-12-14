@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
+import 'package:karierhub/core/theme/app_colors.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +19,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool? _rememberMe = false;
+
+  bool get _isRememberMeEnabled => _rememberMe ?? false;
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    // Guard newly added State fields against evaluating to null on hot reload.
+    _rememberMe ??= false;
+  }
 
   @override
   void dispose() {
@@ -33,6 +44,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     await ref.read(authControllerProvider.notifier).loginWithEmail(
           email: _emailController.text.trim(),
           password: _passwordController.text,
+          rememberMe: _isRememberMeEnabled,
         );
   }
 
@@ -109,12 +121,12 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
               child: Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(28),
+                  padding: const EdgeInsets.all(24),
                   child: Form(
                     key: _formKey,
                     child: Column(
@@ -158,14 +170,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 18),
                         Text(
                           'Masuk ke Akun Anda',
                           style: theme.textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                         Text(
                           'Gunakan email dan password terdaftar untuk Pelamar, HRD Perusahaan, atau Super Admin.',
                           style: theme.textTheme.bodyMedium?.copyWith(
@@ -173,10 +185,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           ),
                         ),
                         if (authState.errorMessage != null) ...[
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 14),
                           _ErrorBanner(message: authState.errorMessage!),
                         ],
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
                         TextFormField(
                           controller: _emailController,
                           enabled: !isLoading,
@@ -228,24 +240,87 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               .read(authControllerProvider.notifier)
                               .clearError(),
                         ),
-                        const SizedBox(height: 6),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed:
-                                isLoading ? null : _openForgotPasswordDialog,
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Tooltip(
+                                message:
+                                    'Pertahankan sesi login dengan token aman di perangkat ini.',
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: isLoading
+                                      ? null
+                                      : () {
+                                          setState(() {
+                                            _rememberMe =
+                                                !_isRememberMeEnabled;
+                                          });
+                                        },
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 4),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                          height: 24,
+                                          width: 24,
+                                          child: Checkbox(
+                                            key: const Key(
+                                              'login_remember_me_checkbox',
+                                            ),
+                                            tristate: false,
+                                            value: _isRememberMeEnabled,
+                                            onChanged: isLoading
+                                                ? null
+                                                : (value) {
+                                                    setState(() {
+                                                      _rememberMe =
+                                                          value ?? false;
+                                                    });
+                                                  },
+                                            materialTapTargetSize:
+                                                MaterialTapTargetSize
+                                                    .shrinkWrap,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            'Ingat saya',
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              color: colorScheme.onSurface,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
-                              minimumSize: const Size(0, 32),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            child: const Text('Lupa Kata Sandi?'),
-                          ),
+                            TextButton(
+                              onPressed: isLoading
+                                  ? null
+                                  : _openForgotPasswordDialog,
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                minimumSize: const Size(0, 32),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text('Lupa Kata Sandi?'),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 14),
                         FilledButton(
                           onPressed: isLoading ? null : _submit,
                           child: isLoading
@@ -259,32 +334,89 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 )
                               : const Text('Masuk'),
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 14),
                         const Divider(),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 4,
-                          children: [
-                            Text(
-                              'Belum punya akun?',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            TextButton(
+                        const SizedBox(height: 10),
+                        Text(
+                          'Belum punya akun? Daftar sesuai peran Anda:',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final applicantButton = OutlinedButton.icon(
+                              key: const Key('login_register_applicant_button'),
                               onPressed: isLoading
                                   ? null
                                   : () {
                                       ref
                                           .read(authControllerProvider.notifier)
                                           .clearError();
-                                      context.go(AppRoutes.register);
+                                      context.go(AppRoutes.registerApplicant);
                                     },
-                              child: const Text('Daftar Sekarang'),
-                            ),
-                          ],
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.person_add_alt_1_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Daftar Pelamar'),
+                            );
+
+                            final companyButton = OutlinedButton.icon(
+                              key: const Key('login_register_company_button'),
+                              onPressed: isLoading
+                                  ? null
+                                  : () {
+                                      ref
+                                          .read(authControllerProvider.notifier)
+                                          .clearError();
+                                      context.go(AppRoutes.registerCompany);
+                                    },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.hrdPrimary,
+                                side: BorderSide(
+                                  color: AppColors.hrdPrimary
+                                      .withValues(alpha: 0.45),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.business_center_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Daftar Perusahaan'),
+                            );
+
+                            if (constraints.maxWidth >= 340) {
+                              return Row(
+                                children: [
+                                  Expanded(child: applicantButton),
+                                  const SizedBox(width: 10),
+                                  Expanded(child: companyButton),
+                                ],
+                              );
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                applicantButton,
+                                const SizedBox(height: 10),
+                                companyButton,
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),

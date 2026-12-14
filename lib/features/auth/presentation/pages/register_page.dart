@@ -8,7 +8,13 @@ import 'package:material_ui/material_ui.dart';
 /// Dual-Portal Registration page separating Applicant (`Pelamar`) and
 /// Company HRD (`Perusahaan (HRD)`) onboarding via a [TabBar].
 class RegisterPage extends ConsumerStatefulWidget {
-  const RegisterPage({super.key});
+  const RegisterPage({
+    super.key,
+    this.initialTabIndex = 0,
+  });
+
+  /// Initial tab index: `0` for Pelamar, `1` for Perusahaan (HRD).
+  final int initialTabIndex;
 
   @override
   ConsumerState<RegisterPage> createState() => _RegisterPageState();
@@ -40,8 +46,22 @@ class _RegisterPageState extends ConsumerState<RegisterPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this)
-      ..addListener(_handleTabChanged);
+    final safeInitialIndex = widget.initialTabIndex.clamp(0, 1);
+    _tabController = TabController(
+      length: 2,
+      initialIndex: safeInitialIndex,
+      vsync: this,
+    )..addListener(_handleTabChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant RegisterPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final targetIndex = widget.initialTabIndex.clamp(0, 1);
+    if (oldWidget.initialTabIndex != widget.initialTabIndex &&
+        _tabController.index != targetIndex) {
+      _tabController.animateTo(targetIndex);
+    }
   }
 
   void _handleTabChanged() {

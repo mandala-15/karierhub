@@ -28,8 +28,9 @@ String? resolveAuthRedirect(AppAuthState authState, String location) {
     return null;
   }
 
+  final path = Uri.tryParse(location)?.path ?? location;
   final isAuthRoute =
-      location == AppRoutes.login || location == AppRoutes.register;
+      path == AppRoutes.login || path == AppRoutes.register;
 
   if (!authState.isAuthenticated) {
     return isAuthRoute ? null : AppRoutes.login;
@@ -100,7 +101,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.register,
         name: 'register',
-        builder: (context, state) => const RegisterPage(),
+        builder: (context, state) {
+          final roleParam = state.uri.queryParameters['role']?.toLowerCase();
+          final initialTabIndex = (roleParam == 'perusahaan' ||
+                  roleParam == 'hrd' ||
+                  roleParam == 'company')
+              ? 1
+              : 0;
+          return RegisterPage(initialTabIndex: initialTabIndex);
+        },
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>

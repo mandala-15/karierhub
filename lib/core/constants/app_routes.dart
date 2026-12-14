@@ -4,6 +4,8 @@ class AppRoutes {
 
   static const String login = '/login';
   static const String register = '/register';
+  static const String registerApplicant = '/register?role=pelamar';
+  static const String registerCompany = '/register?role=perusahaan';
 
   // Applicant (Pelamar) portal routes
   static const String applicantDashboard = '/applicant/dashboard';

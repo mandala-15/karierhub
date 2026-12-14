@@ -14,7 +14,8 @@ import 'package:supabase_flutter/supabase_flutter.dart'
 /// Provides the [AuthRepository] backed by the active Supabase client.
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final client = ref.watch(maybeSupabaseClientProvider);
-  return AuthRepository(client);
+  final sessionStorage = ref.watch(sessionStorageProvider);
+  return AuthRepository(client, sessionStorage: sessionStorage);
 });
 
 /// Manages active user session, role (`pelamar`, `hrd`, `super_admin`),
@@ -69,12 +70,14 @@ class AuthController extends Notifier<AppAuthState> {
   Future<bool> loginWithEmail({
     required String email,
     required String password,
+    bool rememberMe = false,
   }) async {
     state = state.copyWith(isSubmitting: true, clearError: true);
     try {
       final user = await _repository.loginWithEmail(
         email: email,
         password: password,
+        rememberMe: rememberMe,
       );
       if (!ref.mounted) return true;
       state = AppAuthState.authenticated(user);

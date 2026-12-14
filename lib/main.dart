@@ -10,6 +10,9 @@ Future<void> main() async {
   await Supabase.initialize(
     url: SupabaseConfig.url,
     publishableKey: SupabaseConfig.anonKey,
+    authOptions: FlutterAuthClientOptions(
+      localStorage: SupabaseConfig.sessionStorage,
+    ),
   );
 
   runApp(const ProviderScope(child: KarierHubApp()));

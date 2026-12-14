@@ -1,3 +1,4 @@
+import 'package:karierhub/core/config/remember_me_local_storage.dart';
 import 'package:karierhub/core/constants/supabase_tables.dart';
 import 'package:karierhub/features/auth/data/auth_exception.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
@@ -19,9 +20,10 @@ class AuthRegistrationOutcome {
 /// Repository handling Supabase Auth and profile/tenant table operations
 /// (`pengguna`, `pelamar`, `perusahaan`) using exact schema column names.
 class AuthRepository {
-  const AuthRepository(this._client);
+  const AuthRepository(this._client, {this.sessionStorage});
 
   final SupabaseClient? _client;
+  final RememberMeLocalStorage? sessionStorage;
 
   /// Emits Supabase authentication session lifecycle events.
   Stream<AuthState> get onAuthStateChange =>
@@ -47,12 +49,18 @@ class AuthRepository {
 
   /// Signs in with email & password, fetches `peran` from `pengguna`, and
   /// loads role-specific details from `pelamar` or `perusahaan` (`status`).
+  ///
+  /// When [rememberMe] is `true`, the Supabase session is persisted securely
+  /// via [RememberMeLocalStorage]. When `false`, the session is kept in memory
+  /// only for the current app lifecycle and any stored session is cleared.
   Future<AuthUser> loginWithEmail({
     required String email,
     required String password,
+    bool rememberMe = false,
   }) async {
     final client = _requireClient();
     try {
+      await sessionStorage?.setPersistSessionEnabled(rememberMe);
       final response = await client.auth.signInWithPassword(
         email: email.trim(),
         password: password,
@@ -270,6 +278,7 @@ class AuthRepository {
     final client = _requireClient();
 
     try {
+      await sessionStorage?.setPersistSessionEnabled(false);
       await client.auth.verifyOTP(
         email: email.trim(),
         token: otpCode.trim(),
@@ -299,15 +308,20 @@ class AuthRepository {
     }
   }
 
-  /// Signs out the current user from Supabase Auth.
+  /// Signs out the current user from Supabase Auth and clears any persisted session.
   Future<void> logout() async {
     final client = _client;
-    if (client == null) return;
+    if (client == null) {
+      await sessionStorage?.removePersistedSession();
+      return;
+    }
 
     try {
       await client.auth.signOut();
     } catch (error) {
       throw AppAuthException.fromError(error);
+    } finally {
+      await sessionStorage?.removePersistedSession();
     }
   }
 
