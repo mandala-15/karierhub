@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:karierhub/core/config/supabase_config.dart';
 import 'package:karierhub/features/auth/data/auth_exception.dart';
 import 'package:karierhub/features/auth/data/auth_repository.dart';
+import 'package:karierhub/features/auth/data/google_oauth_role_store.dart';
 import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
@@ -12,11 +13,21 @@ import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show AuthChangeEvent, AuthException, AuthState;
 
+/// Provides the persistent store for Google OAuth origin role context.
+final googleOAuthRoleStoreProvider = Provider<GoogleOAuthRoleStore>(
+  (ref) => GoogleOAuthRoleStore(),
+);
+
 /// Provides the [AuthRepository] backed by the active Supabase client.
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final client = ref.watch(maybeSupabaseClientProvider);
   final sessionStorage = ref.watch(sessionStorageProvider);
-  return AuthRepository(client, sessionStorage: sessionStorage);
+  final googleRoleStore = ref.watch(googleOAuthRoleStoreProvider);
+  return AuthRepository(
+    client,
+    sessionStorage: sessionStorage,
+    googleRoleStore: googleRoleStore,
+  );
 });
 
 /// Manages active user session, role (`pelamar`, `hrd`, `super_admin`),
@@ -32,8 +43,11 @@ class AuthController extends Notifier<AppAuthState> {
     _authSubscription = _repository.onAuthStateChange.listen((authState) {
       if (authState.event == AuthChangeEvent.signedOut) {
         state = const AppAuthState.unauthenticated();
-      } else if (authState.event == AuthChangeEvent.signedIn &&
+      } else if ((authState.event == AuthChangeEvent.signedIn ||
+              authState.event == AuthChangeEvent.initialSession) &&
+          authState.session != null &&
           !state.isAuthenticated &&
+          !state.needsProfileCompletion &&
           !state.isSubmitting) {
         Future.microtask(_hydrateSession);
       }
@@ -54,10 +68,16 @@ class AuthController extends Notifier<AppAuthState> {
 
   Future<void> _hydrateSession() async {
     try {
-      final user = await _repository.getCurrentUser();
+      final resolution = await _repository.resolveCurrentSession();
       if (!ref.mounted) return;
-      if (user != null) {
-        state = AppAuthState.authenticated(user);
+      if (resolution == null) {
+        state = const AppAuthState.unauthenticated();
+      } else if (resolution.isComplete) {
+        state = AppAuthState.authenticated(resolution.user!);
+      } else if (resolution.needsProfileCompletion) {
+        state = AppAuthState.needsProfileCompletion(
+          resolution.pendingProfileSetup!,
+        );
       } else {
         state = const AppAuthState.unauthenticated();
       }
@@ -160,13 +180,59 @@ class AuthController extends Notifier<AppAuthState> {
     }
   }
 
-  /// Starts Google OAuth registration/sign-in flow for Applicant (`pelamar`).
-  Future<bool> registerWithGoogle() async {
+  /// Starts Google OAuth flow while recording the origin role context:
+  /// - `UserRole.applicant` from `/register/pelamar`
+  /// - `UserRole.hrd` from `/register/perusahaan`
+  /// - `null` from `/login` (role resolved from DB or chosen on `/complete-profile`)
+  Future<bool> signInWithGoogle({UserRole? initialRole}) async {
     state = state.copyWith(isSubmitting: true, clearError: true);
     try {
-      await _repository.signInWithGoogleAsApplicant();
+      await _repository.signInWithGoogle(initialRole: initialRole);
       if (!ref.mounted) return true;
       state = state.copyWith(isSubmitting: false);
+      return true;
+    } on AppAuthException catch (error) {
+      if (!ref.mounted) return false;
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: error.message,
+      );
+      return false;
+    } catch (error) {
+      if (!ref.mounted) return false;
+      final appError = AppAuthException.fromError(error);
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: appError.message,
+      );
+      return false;
+    }
+  }
+
+  /// Starts Google OAuth registration/sign-in flow for Applicant (`pelamar`).
+  Future<bool> registerWithGoogle() =>
+      signInWithGoogle(initialRole: UserRole.applicant);
+
+  /// Completes profile & password setup for a Google OAuth user on
+  /// `/complete-profile`, then transitions into the authenticated dashboard.
+  Future<bool> completeGoogleProfile({
+    required UserRole role,
+    required String namaLengkap,
+    required String telepon,
+    required String password,
+    String? namaPerusahaan,
+  }) async {
+    state = state.copyWith(isSubmitting: true, clearError: true);
+    try {
+      final completedUser = await _repository.completeGoogleProfile(
+        role: role,
+        namaLengkap: namaLengkap,
+        telepon: telepon,
+        password: password,
+        namaPerusahaan: namaPerusahaan,
+      );
+      if (!ref.mounted) return true;
+      state = AppAuthState.authenticated(completedUser);
       return true;
     } on AppAuthException catch (error) {
       if (!ref.mounted) return false;
@@ -255,10 +321,16 @@ class AuthController extends Notifier<AppAuthState> {
   Future<void> refreshSessionProfile() async {
     state = state.copyWith(isSubmitting: true, clearError: true);
     try {
-      final user = await _repository.getCurrentUser();
+      final resolution = await _repository.resolveCurrentSession();
       if (!ref.mounted) return;
-      if (user != null) {
-        state = AppAuthState.authenticated(user);
+      if (resolution == null) {
+        state = const AppAuthState.unauthenticated();
+      } else if (resolution.isComplete) {
+        state = AppAuthState.authenticated(resolution.user!);
+      } else if (resolution.needsProfileCompletion) {
+        state = AppAuthState.needsProfileCompletion(
+          resolution.pendingProfileSetup!,
+        );
       } else {
         state = const AppAuthState.unauthenticated();
       }

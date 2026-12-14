@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
 import 'package:karierhub/core/theme/app_colors.dart';
+import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:karierhub/features/auth/presentation/widgets/register_auth_widgets.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:material_ui/material_ui.dart';
@@ -231,6 +232,18 @@ class _RegisterCompanyPageState extends ConsumerState<RegisterCompanyPage> {
         _successMessage = result.message;
       });
     }
+  }
+
+  Future<void> _submitGoogle() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _documentError = null;
+      _termsError = null;
+      _successMessage = null;
+    });
+    await ref
+        .read(authControllerProvider.notifier)
+        .signInWithGoogle(initialRole: UserRole.hrd);
   }
 
   @override
@@ -526,6 +539,28 @@ class _RegisterCompanyPageState extends ConsumerState<RegisterCompanyPage> {
                       ),
                     )
                   : const Text('Daftar Perusahaan'),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Expanded(child: Divider()),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'atau',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.lightTextSecondary,
+                    ),
+                  ),
+                ),
+                const Expanded(child: Divider()),
+              ],
+            ),
+            const SizedBox(height: 16),
+            GoogleRegisterButton(
+              key: const Key('company_register_google_button'),
+              isLoading: isLoading,
+              onPressed: _submitGoogle,
             ),
             const SizedBox(height: 16),
             Wrap(

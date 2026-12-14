@@ -15,6 +15,7 @@ import 'package:karierhub/features/applicant/domain/job_application.dart';
 import 'package:karierhub/features/applicant/domain/job_vacancy.dart';
 import 'package:karierhub/features/applicant/providers/applicant_providers.dart';
 import 'package:karierhub/features/auth/data/auth_repository.dart';
+import 'package:karierhub/features/auth/data/google_oauth_role_store.dart';
 import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
@@ -61,15 +62,19 @@ class _InMemoryLocalStorage extends LocalStorage {
 class _FakeAuthRepository extends AuthRepository {
   _FakeAuthRepository({
     this.loginResult,
+    this.initialSessionResolution,
     this.recoveryAccountMatched = true,
     this.sendResetError,
     this.verifyOtpError,
-  }) : super(null);
+    this.completedCompanyStatus = CompanyStatus.active,
+  }) : super(null, googleRoleStore: GoogleOAuthRoleStore(storage: _InMemoryLocalStorage()));
 
   final AuthUser? loginResult;
+  final AuthSessionResolution? initialSessionResolution;
   final bool recoveryAccountMatched;
   final Object? sendResetError;
   final Object? verifyOtpError;
+  final CompanyStatus completedCompanyStatus;
   String? lastCheckedName;
   String? lastCheckedEmail;
   String? lastResetEmail;
@@ -80,8 +85,62 @@ class _FakeAuthRepository extends AuthRepository {
   bool signedOutAfterUpdate = false;
   bool? lastRememberMe;
   int googleSignInCount = 0;
+  UserRole? lastGoogleInitialRole;
+  bool googleSignInCalledWithNull = false;
   Map<String, dynamic>? lastRegisteredApplicant;
   Map<String, dynamic>? lastRegisteredCompany;
+  Map<String, dynamic>? lastCompletedGoogleProfile;
+
+  @override
+  bool get hasCurrentSession => initialSessionResolution != null;
+
+  @override
+  Future<AuthSessionResolution?> resolveCurrentSession() async =>
+      initialSessionResolution;
+
+  @override
+  Future<void> signInWithGoogle({UserRole? initialRole}) async {
+    googleSignInCount++;
+    lastGoogleInitialRole = initialRole;
+    googleSignInCalledWithNull = initialRole == null;
+    await googleRoleStore.savePendingRole(initialRole);
+  }
+
+  @override
+  Future<AuthUser> completeGoogleProfile({
+    required UserRole role,
+    required String namaLengkap,
+    required String telepon,
+    required String password,
+    String? namaPerusahaan,
+  }) async {
+    lastCompletedGoogleProfile = {
+      'role': role,
+      'namaLengkap': namaLengkap,
+      'telepon': telepon,
+      'password': password,
+      'namaPerusahaan': namaPerusahaan,
+    };
+    await googleRoleStore.clearPendingRole();
+    final email = initialSessionResolution?.pendingProfileSetup?.email ??
+        'google@karierhub.id';
+    return AuthUser(
+      id: 'google-user-1',
+      email: email,
+      role: role,
+      fullName: namaLengkap,
+      phone: telepon,
+      pelamarId: role == UserRole.applicant ? 'pelamar-google-1' : null,
+      companyId: role == UserRole.hrd ? 'company-google-1' : null,
+      companyName: role == UserRole.hrd
+          ? ((namaPerusahaan != null && namaPerusahaan.isNotEmpty)
+              ? namaPerusahaan
+              : namaLengkap)
+          : null,
+      companyPhone: role == UserRole.hrd ? telepon : null,
+      companyStatus: role == UserRole.hrd ? completedCompanyStatus : null,
+    );
+  }
 
   @override
   Future<AuthRegistrationOutcome> registerPelamar({
@@ -109,9 +168,8 @@ class _FakeAuthRepository extends AuthRepository {
   }
 
   @override
-  Future<void> signInWithGoogleAsApplicant() async {
-    googleSignInCount++;
-  }
+  Future<void> signInWithGoogleAsApplicant() =>
+      signInWithGoogle(initialRole: UserRole.applicant);
 
   @override
   Future<AuthRegistrationOutcome> registerPerusahaan({
@@ -456,6 +514,10 @@ void main() {
       expect(resolveAuthRedirect(unauth, AppRoutes.registerApplicant), isNull);
       expect(resolveAuthRedirect(unauth, AppRoutes.registerCompany), isNull);
       expect(
+        resolveAuthRedirect(unauth, AppRoutes.completeProfile),
+        AppRoutes.login,
+      );
+      expect(
         resolveAuthRedirect(unauth, AppRoutes.applicantDashboard),
         AppRoutes.login,
       );
@@ -538,6 +600,33 @@ void main() {
       );
     });
 
+    test('redirects incomplete Google OAuth users strictly to /complete-profile', () {
+      const incompleteState = AppAuthState.needsProfileCompletion(
+        PendingProfileSetup(
+          userId: 'google-1',
+          email: 'baru@gmail.com',
+          lockedRole: UserRole.applicant,
+        ),
+      );
+
+      expect(
+        resolveAuthRedirect(incompleteState, AppRoutes.login),
+        AppRoutes.completeProfile,
+      );
+      expect(
+        resolveAuthRedirect(incompleteState, AppRoutes.applicantDashboard),
+        AppRoutes.completeProfile,
+      );
+      expect(
+        resolveAuthRedirect(incompleteState, AppRoutes.hrdDashboard),
+        AppRoutes.completeProfile,
+      );
+      expect(
+        resolveAuthRedirect(incompleteState, AppRoutes.completeProfile),
+        isNull,
+      );
+    });
+
     test('redirects super_admin to /admin/dashboard', () {
       const adminState = AppAuthState.authenticated(
         AuthUser(
@@ -549,6 +638,10 @@ void main() {
 
       expect(
         resolveAuthRedirect(adminState, AppRoutes.login),
+        AppRoutes.adminDashboard,
+      );
+      expect(
+        resolveAuthRedirect(adminState, AppRoutes.completeProfile),
         AppRoutes.adminDashboard,
       );
       expect(
@@ -675,6 +768,7 @@ void main() {
         await tester.tap(googleBtn);
         await tester.pumpAndSettle();
         expect(fakeRepo.googleSignInCount, 1);
+        expect(fakeRepo.lastGoogleInitialRole, UserRole.applicant);
 
         // Fill form with mismatched confirm password & unchecked terms
         await tester.enterText(
@@ -853,9 +947,288 @@ void main() {
       },
     );
 
+    test('GoogleOAuthRoleStore saves pelamar/hrd and clears on null or super_admin', () async {
+      final store = GoogleOAuthRoleStore(storage: _InMemoryLocalStorage());
+      expect(await store.readPendingRole(), isNull);
+
+      await store.savePendingRole(UserRole.applicant);
+      expect(await store.readPendingRole(), UserRole.applicant);
+
+      await store.savePendingRole(UserRole.hrd);
+      expect(await store.readPendingRole(), UserRole.hrd);
+
+      await store.savePendingRole(UserRole.superAdmin);
+      expect(await store.readPendingRole(), isNull);
+
+      await store.savePendingRole(UserRole.applicant);
+      await store.savePendingRole(null);
+      expect(await store.readPendingRole(), isNull);
+    });
+
+    testWidgets(
+      'Google OAuth buttons capture correct origin role context on Login, Pelamar Register, and Company Register',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1000));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeRepo = _FakeAuthRepository();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeRepo),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Login page -> null initialRole
+        await tester.tap(find.byKey(const Key('login_google_button')));
+        await tester.pumpAndSettle();
+        expect(fakeRepo.googleSignInCalledWithNull, isTrue);
+        expect(fakeRepo.lastGoogleInitialRole, isNull);
+
+        // 2) Pelamar register page -> UserRole.applicant
+        await tester.tap(find.byKey(const Key('login_register_applicant_button')));
+        await tester.pumpAndSettle();
+        final applicantGoogle =
+            find.byKey(const Key('applicant_register_google_button'));
+        await tester.ensureVisible(applicantGoogle);
+        await tester.tap(applicantGoogle);
+        await tester.pumpAndSettle();
+        expect(fakeRepo.lastGoogleInitialRole, UserRole.applicant);
+
+        // 3) Company register page -> UserRole.hrd
+        await tester.tap(find.byKey(const Key('applicant_register_login_link')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('login_register_company_button')));
+        await tester.pumpAndSettle();
+        final companyGoogle =
+            find.byKey(const Key('company_register_google_button'));
+        await tester.ensureVisible(companyGoogle);
+        await tester.tap(companyGoogle);
+        await tester.pumpAndSettle();
+        expect(fakeRepo.lastGoogleInitialRole, UserRole.hrd);
+      },
+    );
+
+    testWidgets(
+      'Kondisi B (locked Pelamar role): incomplete Google OAuth session routes to /complete-profile and finishes into Applicant Dashboard',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 960));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeAuthRepo = _FakeAuthRepository(
+          initialSessionResolution: const AuthSessionResolution.incomplete(
+            PendingProfileSetup(
+              userId: 'google-pelamar-1',
+              email: 'pelamar.google@gmail.com',
+              initialFullName: 'Rina Google',
+              lockedRole: UserRole.applicant,
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeAuthRepo),
+              applicantRepositoryProvider.overrideWithValue(
+                _FakeApplicantRepository(
+                  jobs: const [],
+                  profile: const ApplicantProfile(
+                    idPelamar: 'pelamar-google-1',
+                    penggunaId: 'google-pelamar-1',
+                    namaLengkap: 'Rina Google',
+                    telepon: '081234567899',
+                  ),
+                ),
+              ),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Locked to Pelamar — no role chooser cards, no Super Admin option
+        expect(find.text('Lengkapi Profil Akun'), findsOneWidget);
+        expect(
+          find.byKey(const Key('complete_profile_locked_role')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('complete_profile_role_hrd')),
+          findsNothing,
+        );
+        expect(find.textContaining('Super Admin'), findsNothing);
+
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_phone_field')),
+          '081234567899',
+        );
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_password_field')),
+          'sandibaru123',
+        );
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_confirm_password_field')),
+          'sandibaru123',
+        );
+
+        final submitBtn = find.byKey(const Key('complete_profile_submit_button'));
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          fakeAuthRepo.lastCompletedGoogleProfile?['role'],
+          UserRole.applicant,
+        );
+        expect(
+          fakeAuthRepo.lastCompletedGoogleProfile?['namaLengkap'],
+          'Rina Google',
+        );
+        expect(
+          fakeAuthRepo.lastCompletedGoogleProfile?['telepon'],
+          '081234567899',
+        );
+        expect(
+          fakeAuthRepo.lastCompletedGoogleProfile?['password'],
+          'sandibaru123',
+        );
+        // Routed directly to Applicant Dashboard
+        expect(find.text('Lengkapi Profil Akun'), findsNothing);
+        expect(find.text('Cari Lowongan'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Kondisi B (unlocked from generic Login): user selects HRD role (no Super Admin option) and routes directly to HRD Dashboard',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 960));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeAuthRepo = _FakeAuthRepository(
+          completedCompanyStatus: CompanyStatus.active,
+          initialSessionResolution: const AuthSessionResolution.incomplete(
+            PendingProfileSetup(
+              userId: 'google-hrd-1',
+              email: 'hrd.google@gmail.com',
+              initialFullName: 'Dina HRD',
+              lockedRole: null,
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeAuthRepo),
+              hrdRepositoryProvider.overrideWithValue(
+                _FakeHrdRepository(jobs: const [], applicants: const []),
+              ),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lengkapi Profil Akun'), findsOneWidget);
+        expect(
+          find.byKey(const Key('complete_profile_role_applicant')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('complete_profile_role_hrd')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Super Admin'), findsNothing);
+
+        // Select HRD role
+        await tester.tap(find.byKey(const Key('complete_profile_role_hrd')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_phone_field')),
+          '081299887766',
+        );
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_company_field')),
+          'PT Maju Bersama',
+        );
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_password_field')),
+          'hrdsandi123',
+        );
+        await tester.enterText(
+          find.byKey(const Key('complete_profile_confirm_password_field')),
+          'hrdsandi123',
+        );
+
+        final submitBtn = find.byKey(const Key('complete_profile_submit_button'));
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(fakeAuthRepo.lastCompletedGoogleProfile?['role'], UserRole.hrd);
+        expect(
+          fakeAuthRepo.lastCompletedGoogleProfile?['namaPerusahaan'],
+          'PT Maju Bersama',
+        );
+        expect(find.text('Lengkapi Profil Akun'), findsNothing);
+        expect(find.text('Kandidat & Pipeline'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Kondisi A (existing complete Google user): routes straight to Applicant Dashboard without /complete-profile',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeAuthRepo = _FakeAuthRepository(
+          initialSessionResolution: const AuthSessionResolution.complete(
+            AuthUser(
+              id: 'existing-google-1',
+              email: 'lama@gmail.com',
+              role: UserRole.applicant,
+              fullName: 'Pengguna Lama',
+              pelamarId: 'pelamar-lama-1',
+              phone: '081111222233',
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeAuthRepo),
+              applicantRepositoryProvider.overrideWithValue(
+                _FakeApplicantRepository(
+                  jobs: const [],
+                  profile: const ApplicantProfile(
+                    idPelamar: 'pelamar-lama-1',
+                    penggunaId: 'existing-google-1',
+                    namaLengkap: 'Pengguna Lama',
+                    telepon: '081111222233',
+                  ),
+                ),
+              ),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lengkapi Profil Akun'), findsNothing);
+        expect(find.text('Cari Lowongan'), findsWidgets);
+      },
+    );
+
     testWidgets(
       'Login page renders responsively with zero scrolling across mobile, compact laptop, and desktop viewports',
       (WidgetTester tester) async {
+        addTearDown(() => tester.binding.setSurfaceSize(null));
         final viewports = <Size>[
           const Size(360, 640), // mobile portrait
           const Size(800, 600), // compact laptop

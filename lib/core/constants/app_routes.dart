@@ -6,6 +6,7 @@ class AppRoutes {
   static const String register = '/register';
   static const String registerApplicant = '/register/pelamar';
   static const String registerCompany = '/register/perusahaan';
+  static const String completeProfile = '/complete-profile';
 
   // Applicant (Pelamar) portal routes
   static const String applicantDashboard = '/applicant/dashboard';

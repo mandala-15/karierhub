@@ -702,16 +702,20 @@ class _TermsConsentCheckboxState extends State<TermsConsentCheckbox> {
   }
 }
 
-/// Outlined button with custom Google "G" emblem for OAuth registration.
+/// Outlined button with custom Google "G" emblem for OAuth registration/login.
 class GoogleRegisterButton extends StatelessWidget {
   const GoogleRegisterButton({
     super.key,
     required this.onPressed,
     this.isLoading = false,
+    this.label = 'Daftar dengan Google',
+    this.compact = false,
   });
 
   final VoidCallback? onPressed;
   final bool isLoading;
+  final String label;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -721,7 +725,10 @@ class GoogleRegisterButton extends StatelessWidget {
         foregroundColor: AppColors.lightTextPrimary,
         backgroundColor: Colors.white,
         side: const BorderSide(color: AppColors.lightBorder),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        padding: EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: compact ? 11 : 14,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
@@ -731,18 +738,22 @@ class GoogleRegisterButton extends StatelessWidget {
         children: [
           const RepaintBoundary(
             child: SizedBox(
-              width: 20,
-              height: 20,
+              width: 19,
+              height: 19,
               child: CustomPaint(painter: _GoogleLogoPainter()),
             ),
           ),
           const SizedBox(width: 10),
-          Text(
-            'Daftar dengan Google',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.lightTextPrimary,
-                ),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.lightTextPrimary,
+                  ),
+            ),
           ),
         ],
       ),

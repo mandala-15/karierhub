@@ -8,6 +8,7 @@ import 'package:karierhub/features/applicant/presentation/widgets/applicant_shel
 import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
+import 'package:karierhub/features/auth/presentation/pages/complete_google_profile_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/hrd_pending_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/login_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/register_applicant_page.dart';
@@ -34,6 +35,13 @@ String? resolveAuthRedirect(AppAuthState authState, String location) {
       path == AppRoutes.register ||
       path == AppRoutes.registerApplicant ||
       path == AppRoutes.registerCompany;
+  final isCompleteProfileRoute = path == AppRoutes.completeProfile;
+
+  // Kondisi B (Google OAuth user with missing/incomplete profile):
+  // force completion on /complete-profile before accessing any portal.
+  if (authState.needsProfileCompletion) {
+    return isCompleteProfileRoute ? null : AppRoutes.completeProfile;
+  }
 
   if (!authState.isAuthenticated) {
     return isAuthRoute ? null : AppRoutes.login;
@@ -48,7 +56,7 @@ String? resolveAuthRedirect(AppAuthState authState, String location) {
     UserRole.superAdmin => AppRoutes.adminDashboard,
   };
 
-  if (isAuthRoute) {
+  if (isAuthRoute || isCompleteProfileRoute) {
     return targetHome;
   }
 
@@ -123,6 +131,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.registerCompany,
         name: 'registerCompany',
         builder: (context, state) => const RegisterCompanyPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.completeProfile,
+        name: 'completeProfile',
+        builder: (context, state) => const CompleteGoogleProfilePage(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>

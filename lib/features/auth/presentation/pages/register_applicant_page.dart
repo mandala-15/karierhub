@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:karierhub/core/constants/app_routes.dart';
 import 'package:karierhub/core/theme/app_colors.dart';
+import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:karierhub/features/auth/presentation/widgets/register_auth_widgets.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:material_ui/material_ui.dart';
@@ -124,7 +125,9 @@ class _RegisterApplicantPageState extends ConsumerState<RegisterApplicantPage> {
       _termsError = null;
       _successMessage = null;
     });
-    await ref.read(authControllerProvider.notifier).registerWithGoogle();
+    await ref
+        .read(authControllerProvider.notifier)
+        .signInWithGoogle(initialRole: UserRole.applicant);
   }
 
   @override

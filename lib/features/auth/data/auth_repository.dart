@@ -3,10 +3,28 @@ import 'dart:typed_data';
 import 'package:karierhub/core/config/remember_me_local_storage.dart';
 import 'package:karierhub/core/constants/supabase_tables.dart';
 import 'package:karierhub/features/auth/data/auth_exception.dart';
+import 'package:karierhub/features/auth/data/google_oauth_role_store.dart';
+import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthUser;
+
+/// Outcome returned by session hydration / post-OAuth resolution.
+class AuthSessionResolution {
+  const AuthSessionResolution.complete(AuthUser this.user)
+      : pendingProfileSetup = null;
+
+  const AuthSessionResolution.incomplete(
+    PendingProfileSetup this.pendingProfileSetup,
+  ) : user = null;
+
+  final AuthUser? user;
+  final PendingProfileSetup? pendingProfileSetup;
+
+  bool get isComplete => user != null;
+  bool get needsProfileCompletion => pendingProfileSetup != null;
+}
 
 /// Outcome returned by registration flows.
 class AuthRegistrationOutcome {
@@ -22,10 +40,15 @@ class AuthRegistrationOutcome {
 /// Repository handling Supabase Auth and profile/tenant table operations
 /// (`pengguna`, `pelamar`, `perusahaan`) using exact schema column names.
 class AuthRepository {
-  const AuthRepository(this._client, {this.sessionStorage});
+  AuthRepository(
+    this._client, {
+    this.sessionStorage,
+    GoogleOAuthRoleStore? googleRoleStore,
+  }) : googleRoleStore = googleRoleStore ?? GoogleOAuthRoleStore();
 
   final SupabaseClient? _client;
   final RememberMeLocalStorage? sessionStorage;
+  final GoogleOAuthRoleStore googleRoleStore;
 
   /// Emits Supabase authentication session lifecycle events.
   Stream<AuthState> get onAuthStateChange =>
@@ -35,7 +58,18 @@ class AuthRepository {
   bool get hasCurrentSession => _client?.auth.currentSession != null;
 
   /// Restores the currently signed-in [AuthUser] from Supabase session + tables.
+  /// Returns `null` if signed out or if profile completion is still required.
   Future<AuthUser?> getCurrentUser() async {
+    final resolution = await resolveCurrentSession();
+    return resolution?.user;
+  }
+
+  /// Resolves the active Supabase session into either:
+  /// - [AuthSessionResolution.complete] (Kondisi A: profile complete -> dashboard)
+  /// - [AuthSessionResolution.incomplete] (Kondisi B: Google OAuth profile
+  ///   missing or incomplete -> `/complete-profile`)
+  /// - `null` when there is no active session.
+  Future<AuthSessionResolution?> resolveCurrentSession() async {
     final client = _client;
     if (client == null) return null;
 
@@ -43,7 +77,7 @@ class AuthRepository {
     if (user == null) return null;
 
     try {
-      return await _fetchUserProfile(client, user);
+      return await _resolveUserProfile(client, user);
     } catch (error) {
       throw AppAuthException.fromError(error);
     }
@@ -156,14 +190,182 @@ class AuthRepository {
     }
   }
 
-  /// Initiates Google OAuth registration/sign-in for Applicant (`pelamar`).
-  Future<void> signInWithGoogleAsApplicant() async {
+  /// Initiates Google OAuth sign-in/registration and stores [initialRole]
+  /// (`pelamar` from `/register/pelamar`, `hrd` from `/register/perusahaan`,
+  /// or `null` from `/login`) so post-redirect routing knows the origin context.
+  Future<void> signInWithGoogle({UserRole? initialRole}) async {
     final client = _requireClient();
     try {
+      await googleRoleStore.savePendingRole(initialRole);
       await sessionStorage?.setPersistSessionEnabled(true);
       await client.auth.signInWithOAuth(
         OAuthProvider.google,
         authScreenLaunchMode: LaunchMode.platformDefault,
+      );
+    } catch (error) {
+      throw AppAuthException.fromError(error);
+    }
+  }
+
+  /// Initiates Google OAuth registration/sign-in for Applicant (`pelamar`).
+  Future<void> signInWithGoogleAsApplicant() =>
+      signInWithGoogle(initialRole: UserRole.applicant);
+
+  /// Completes a Google OAuth user's profile on `/complete-profile`:
+  /// 1. Updates Supabase Auth password & metadata via `auth.updateUser`.
+  /// 2. Upserts `public.pengguna` with `nama_lengkap`, `email`, and `peran`.
+  /// 3. Inserts/updates the role profile in `public.pelamar` or `public.perusahaan`.
+  Future<AuthUser> completeGoogleProfile({
+    required UserRole role,
+    required String namaLengkap,
+    required String telepon,
+    required String password,
+    String? namaPerusahaan,
+  }) async {
+    if (role == UserRole.superAdmin) {
+      throw const AppAuthException(
+        'Peran Super Admin tidak dapat dipilih saat melengkapi profil.',
+      );
+    }
+
+    final client = _requireClient();
+    final user = client.auth.currentSession?.user ?? client.auth.currentUser;
+    if (user == null) {
+      throw const AppAuthException(
+        'Sesi Google tidak ditemukan. Silakan masuk kembali.',
+      );
+    }
+
+    final trimmedName = namaLengkap.trim();
+    final trimmedPhone = telepon.trim();
+    final trimmedEmail = (user.email ?? '').trim();
+    final trimmedCompany =
+        (namaPerusahaan != null && namaPerusahaan.trim().isNotEmpty)
+            ? namaPerusahaan.trim()
+            : trimmedName;
+    final consentAt = DateTime.now().toUtc().toIso8601String();
+
+    try {
+      await sessionStorage?.setPersistSessionEnabled(true);
+      await client.auth.updateUser(
+        UserAttributes(
+          password: password,
+          data: {
+            PenggunaColumns.peran: role.dbValue,
+            PenggunaColumns.namaLengkap: trimmedName,
+            PelamarColumns.telepon: trimmedPhone,
+            if (role == UserRole.hrd)
+              PerusahaanColumns.namaPerusahaan: trimmedCompany,
+            PenggunaColumns.setujuSyaratPada: consentAt,
+          },
+        ),
+      );
+
+      await _upsertPengguna(
+        client: client,
+        penggunaId: user.id,
+        namaLengkap: trimmedName,
+        email: trimmedEmail,
+        role: role,
+        setujuSyaratPada: consentAt,
+      );
+
+      String? pelamarId;
+      String? companyId;
+      String? companyName;
+      String? companyIndustry;
+      String? companyAddress;
+      String? legalityDocumentUrl;
+      CompanyStatus? companyStatus;
+
+      if (role == UserRole.applicant) {
+        final pelamarRow = await _insertOrUpdateByPenggunaId(
+          client: client,
+          table: SupabaseTables.pelamar,
+          penggunaId: user.id,
+          payload: {
+            PelamarColumns.penggunaId: user.id,
+            PelamarColumns.namaLengkap: trimmedName,
+            PelamarColumns.telepon: trimmedPhone,
+          },
+          selectColumns:
+              '${PelamarColumns.idPelamar}, ${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}',
+        );
+        pelamarId = pelamarRow?[PelamarColumns.idPelamar]?.toString();
+      } else if (role == UserRole.hrd) {
+        final existingCompany = await client
+            .from(SupabaseTables.perusahaan)
+            .select(
+              '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.alamat}, ${PerusahaanColumns.urlDokumenLegalitas}, ${PerusahaanColumns.status}',
+            )
+            .eq(PerusahaanColumns.penggunaId, user.id)
+            .maybeSingle();
+
+        final resolvedCompanyName =
+            existingCompany?[PerusahaanColumns.namaPerusahaan]?.toString() ??
+                trimmedCompany;
+        final resolvedStatusRaw =
+            existingCompany?[PerusahaanColumns.status]?.toString() ??
+                CompanyStatus.pending.dbValue;
+
+        final fullPayload = <String, dynamic>{
+          PerusahaanColumns.penggunaId: user.id,
+          PerusahaanColumns.namaPerusahaan: resolvedCompanyName,
+          PerusahaanColumns.emailPerusahaan: trimmedEmail,
+          PerusahaanColumns.telepon: trimmedPhone,
+          PerusahaanColumns.status: resolvedStatusRaw,
+        };
+        final fallbackPayload = <String, dynamic>{
+          PerusahaanColumns.penggunaId: user.id,
+          PerusahaanColumns.namaPerusahaan: resolvedCompanyName,
+          PerusahaanColumns.status: resolvedStatusRaw,
+        };
+
+        final companyRow = await _insertOrUpdateCompanyWithFallback(
+          client: client,
+          penggunaId: user.id,
+          fullPayload: fullPayload,
+          fallbackPayload: fallbackPayload,
+        );
+
+        companyId = companyRow?[PerusahaanColumns.perusahaanId]?.toString() ??
+            existingCompany?[PerusahaanColumns.perusahaanId]?.toString();
+        companyName =
+            companyRow?[PerusahaanColumns.namaPerusahaan]?.toString() ??
+                resolvedCompanyName;
+        companyIndustry =
+            companyRow?[PerusahaanColumns.industri]?.toString() ??
+                existingCompany?[PerusahaanColumns.industri]?.toString();
+        companyAddress = companyRow?[PerusahaanColumns.alamat]?.toString() ??
+            existingCompany?[PerusahaanColumns.alamat]?.toString();
+        legalityDocumentUrl =
+            companyRow?[PerusahaanColumns.urlDokumenLegalitas]?.toString() ??
+                existingCompany?[PerusahaanColumns.urlDokumenLegalitas]
+                    ?.toString();
+        companyStatus = CompanyStatus.fromDbValue(
+          companyRow?[PerusahaanColumns.status]?.toString() ??
+              resolvedStatusRaw,
+        );
+      }
+
+      await googleRoleStore.clearPendingRole();
+
+      return AuthUser(
+        id: user.id,
+        email: trimmedEmail,
+        role: role,
+        isActive: true,
+        fullName: trimmedName,
+        pelamarId: pelamarId,
+        phone: trimmedPhone,
+        companyId: companyId,
+        companyName: companyName,
+        companyEmail: role == UserRole.hrd ? trimmedEmail : null,
+        companyPhone: role == UserRole.hrd ? trimmedPhone : null,
+        companyIndustry: companyIndustry,
+        companyAddress: companyAddress,
+        legalityDocumentUrl: legalityDocumentUrl,
+        companyStatus: companyStatus,
       );
     } catch (error) {
       throw AppAuthException.fromError(error);
@@ -379,6 +581,7 @@ class AuthRepository {
     final client = _client;
     if (client == null) {
       await sessionStorage?.removePersistedSession();
+      await googleRoleStore.clearPendingRole();
       return;
     }
 
@@ -388,6 +591,7 @@ class AuthRepository {
       throw AppAuthException.fromError(error);
     } finally {
       await sessionStorage?.removePersistedSession();
+      await googleRoleStore.clearPendingRole();
     }
   }
 
@@ -434,6 +638,59 @@ class AuthRepository {
         return;
       }
       rethrow;
+    }
+  }
+
+  Future<void> _upsertPengguna({
+    required SupabaseClient client,
+    required String penggunaId,
+    required String namaLengkap,
+    required String email,
+    required UserRole role,
+    String? setujuSyaratPada,
+  }) async {
+    final fullPayload = <String, dynamic>{
+      PenggunaColumns.penggunaId: penggunaId,
+      PenggunaColumns.namaLengkap: namaLengkap.trim(),
+      PenggunaColumns.email: email,
+      PenggunaColumns.peran: role.dbValue,
+      PenggunaColumns.statusAktif: true,
+      PenggunaColumns.setujuSyaratPada: ?setujuSyaratPada,
+    };
+
+    try {
+      await client.from(SupabaseTables.pengguna).upsert(
+            fullPayload,
+            onConflict: PenggunaColumns.penggunaId,
+          );
+    } on PostgrestException catch (error) {
+      if (_isMissingColumnError(error) &&
+          fullPayload.containsKey(PenggunaColumns.setujuSyaratPada)) {
+        final fallbackPayload = Map<String, dynamic>.from(fullPayload)
+          ..remove(PenggunaColumns.setujuSyaratPada);
+        try {
+          await client.from(SupabaseTables.pengguna).upsert(
+                fallbackPayload,
+                onConflict: PenggunaColumns.penggunaId,
+              );
+          return;
+        } on PostgrestException catch (fallbackError) {
+          if (fallbackError.code != '42501') rethrow;
+        }
+      } else if (error.code != '42501') {
+        rethrow;
+      }
+
+      // If RLS permits INSERT but restricts UPDATE on public.pengguna, fall
+      // back cleanly to insert-if-missing.
+      await _insertPenggunaIfMissing(
+        client: client,
+        penggunaId: penggunaId,
+        namaLengkap: namaLengkap,
+        email: email,
+        role: role,
+        setujuSyaratPada: setujuSyaratPada,
+      );
     }
   }
 
@@ -536,7 +793,33 @@ class AuthRepository {
     }
   }
 
+  bool _isOAuthUser(User user) {
+    final provider = user.appMetadata['provider']?.toString().toLowerCase();
+    if (provider != null && provider.isNotEmpty && provider != 'email') {
+      return true;
+    }
+    final identities = user.identities;
+    if (identities != null &&
+        identities.any((i) => i.provider.toLowerCase() == 'google')) {
+      return true;
+    }
+    return false;
+  }
+
   Future<AuthUser> _fetchUserProfile(SupabaseClient client, User user) async {
+    final resolution = await _resolveUserProfile(client, user);
+    if (resolution.user != null) {
+      return resolution.user!;
+    }
+    throw const AppAuthException(
+      'Data profil akun belum lengkap. Silakan lengkapi profil Anda.',
+    );
+  }
+
+  Future<AuthSessionResolution> _resolveUserProfile(
+    SupabaseClient client,
+    User user,
+  ) async {
     var penggunaRow = await client
         .from(SupabaseTables.pengguna)
         .select(
@@ -545,50 +828,40 @@ class AuthRepository {
         .eq(PenggunaColumns.penggunaId, user.id)
         .maybeSingle();
 
-    // Auto-provision Google / OAuth applicant accounts on first sign-in.
-    final authProvider = user.appMetadata['provider']?.toString().toLowerCase();
-    if (penggunaRow == null &&
-        authProvider != null &&
-        authProvider != 'email') {
-      final oauthName = (user.userMetadata?['full_name'] ??
-              user.userMetadata?['name'] ??
-              user.email?.split('@').first ??
-              'Pelamar KarierHub')
-          .toString()
-          .trim();
-      final oauthEmail = user.email ?? '';
-
-      await _insertPenggunaIfMissing(
-        client: client,
-        penggunaId: user.id,
-        namaLengkap: oauthName,
-        email: oauthEmail,
-        role: UserRole.applicant,
-        setujuSyaratPada: DateTime.now().toUtc().toIso8601String(),
-      );
-
-      await _insertOrUpdateByPenggunaId(
-        client: client,
-        table: SupabaseTables.pelamar,
-        penggunaId: user.id,
-        payload: {
-          PelamarColumns.penggunaId: user.id,
-          PelamarColumns.namaLengkap: oauthName,
-        },
-        selectColumns:
-            '${PelamarColumns.idPelamar}, ${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}',
-      );
-
+    // Fallback check by email if pengguna_id lookup returned no row.
+    final userEmail = user.email?.trim();
+    if (penggunaRow == null && userEmail != null && userEmail.isNotEmpty) {
       penggunaRow = await client
           .from(SupabaseTables.pengguna)
           .select(
             '${PenggunaColumns.penggunaId}, ${PenggunaColumns.namaLengkap}, ${PenggunaColumns.email}, ${PenggunaColumns.peran}, ${PenggunaColumns.statusAktif}',
           )
-          .eq(PenggunaColumns.penggunaId, user.id)
+          .eq(PenggunaColumns.email, userEmail)
           .maybeSingle();
     }
 
+    final isOAuth = _isOAuthUser(user);
+    final oauthName = (user.userMetadata?['full_name'] ??
+            user.userMetadata?['name'] ??
+            user.userMetadata?[PenggunaColumns.namaLengkap])
+        ?.toString()
+        .trim();
+
+    // Kondisi B (Pengguna Baru OAuth): belum ada baris di public.pengguna ->
+    // arahkan ke /complete-profile dengan peran terkunci dari halaman asal (jika ada).
     if (penggunaRow == null) {
+      if (isOAuth) {
+        final pendingRole = await googleRoleStore.readPendingRole();
+        return AuthSessionResolution.incomplete(
+          PendingProfileSetup(
+            userId: user.id,
+            email: userEmail ?? '',
+            initialFullName:
+                (oauthName != null && oauthName.isNotEmpty) ? oauthName : null,
+            lockedRole: pendingRole,
+          ),
+        );
+      }
       throw const AppAuthException(
         'Data peran akun tidak ditemukan di tabel pengguna. Hubungi administrator.',
       );
@@ -602,16 +875,31 @@ class AuthRepository {
       );
     }
 
-    final role = UserRole.fromDbValue(
-      penggunaRow[PenggunaColumns.peran]?.toString(),
-    );
+    final rawPeran = penggunaRow[PenggunaColumns.peran]?.toString().trim();
+    if (rawPeran == null || rawPeran.isEmpty) {
+      final pendingRole = await googleRoleStore.readPendingRole();
+      return AuthSessionResolution.incomplete(
+        PendingProfileSetup(
+          userId: user.id,
+          email: userEmail ?? penggunaRow[PenggunaColumns.email]?.toString() ?? '',
+          initialFullName:
+              penggunaRow[PenggunaColumns.namaLengkap]?.toString().trim() ??
+                  oauthName,
+          lockedRole: pendingRole,
+        ),
+      );
+    }
+
+    final role = UserRole.fromDbValue(rawPeran);
 
     final dbFullName = penggunaRow[PenggunaColumns.namaLengkap]?.toString().trim();
     String? fullName = (dbFullName != null && dbFullName.isNotEmpty)
         ? dbFullName
         : (user.userMetadata?[PenggunaColumns.namaLengkap] ??
-                user.userMetadata?['nama_pic_hrd'])
-            ?.toString();
+                user.userMetadata?['nama_pic_hrd'] ??
+                oauthName)
+            ?.toString()
+            .trim();
     String? pelamarId;
     String? phone;
     String? companyId;
@@ -633,23 +921,56 @@ class AuthRepository {
           .maybeSingle();
 
       pelamarId = pelamarRow?[PelamarColumns.idPelamar]?.toString();
-      fullName = pelamarRow?[PelamarColumns.namaLengkap]?.toString() ?? fullName;
-      phone = pelamarRow?[PelamarColumns.telepon]?.toString();
+      fullName = pelamarRow?[PelamarColumns.namaLengkap]?.toString().trim() ??
+          fullName;
+      phone = pelamarRow?[PelamarColumns.telepon]?.toString().trim() ??
+          user.userMetadata?[PelamarColumns.telepon]?.toString().trim();
+
+      if (isOAuth &&
+          (fullName == null ||
+              fullName.isEmpty ||
+              phone == null ||
+              phone.isEmpty)) {
+        return AuthSessionResolution.incomplete(
+          PendingProfileSetup(
+            userId: user.id,
+            email: userEmail ??
+                penggunaRow[PenggunaColumns.email]?.toString() ??
+                '',
+            initialFullName: fullName,
+            initialPhone: phone,
+            lockedRole: UserRole.applicant,
+          ),
+        );
+      }
     } else if (role == UserRole.hrd) {
-      final companyRow = await client
-          .from(SupabaseTables.perusahaan)
-          .select(
-            '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.alamat}, ${PerusahaanColumns.urlDokumenLegalitas}, ${PerusahaanColumns.status}',
-          )
-          .eq(PerusahaanColumns.penggunaId, user.id)
-          .maybeSingle();
+      Map<String, dynamic>? companyRow;
+      try {
+        companyRow = await client
+            .from(SupabaseTables.perusahaan)
+            .select(
+              '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.telepon}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.alamat}, ${PerusahaanColumns.urlDokumenLegalitas}, ${PerusahaanColumns.status}',
+            )
+            .eq(PerusahaanColumns.penggunaId, user.id)
+            .maybeSingle();
+      } on PostgrestException catch (error) {
+        if (!_isMissingColumnError(error)) rethrow;
+        companyRow = await client
+            .from(SupabaseTables.perusahaan)
+            .select(
+              '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.alamat}, ${PerusahaanColumns.urlDokumenLegalitas}, ${PerusahaanColumns.status}',
+            )
+            .eq(PerusahaanColumns.penggunaId, user.id)
+            .maybeSingle();
+      }
 
       companyId = companyRow?[PerusahaanColumns.perusahaanId]?.toString();
       companyName = companyRow?[PerusahaanColumns.namaPerusahaan]?.toString() ??
           user.userMetadata?[PerusahaanColumns.namaPerusahaan]?.toString();
       companyEmail = user.email ??
           user.userMetadata?[PerusahaanColumns.emailPerusahaan]?.toString();
-      companyPhone = user.userMetadata?[PerusahaanColumns.telepon]?.toString();
+      companyPhone = companyRow?[PerusahaanColumns.telepon]?.toString().trim() ??
+          user.userMetadata?[PerusahaanColumns.telepon]?.toString().trim();
       companyIndustry = companyRow?[PerusahaanColumns.industri]?.toString() ??
           user.userMetadata?[PerusahaanColumns.industri]?.toString();
       companyAddress = companyRow?[PerusahaanColumns.alamat]?.toString() ??
@@ -659,26 +980,49 @@ class AuthRepository {
       companyStatus = CompanyStatus.fromDbValue(
         companyRow?[PerusahaanColumns.status]?.toString(),
       );
+
+      if (isOAuth &&
+          (fullName == null ||
+              fullName.isEmpty ||
+              companyPhone == null ||
+              companyPhone.isEmpty ||
+              companyRow == null)) {
+        return AuthSessionResolution.incomplete(
+          PendingProfileSetup(
+            userId: user.id,
+            email: userEmail ??
+                penggunaRow[PenggunaColumns.email]?.toString() ??
+                '',
+            initialFullName: fullName,
+            initialPhone: companyPhone,
+            lockedRole: UserRole.hrd,
+          ),
+        );
+      }
     }
 
-    return AuthUser(
-      id: penggunaRow[PenggunaColumns.penggunaId]?.toString() ?? user.id,
-      email: user.email ??
-          penggunaRow[PenggunaColumns.email]?.toString() ??
-          '',
-      role: role,
-      isActive: isActive,
-      fullName: fullName,
-      pelamarId: pelamarId,
-      phone: phone,
-      companyId: companyId,
-      companyName: companyName,
-      companyEmail: companyEmail,
-      companyPhone: companyPhone,
-      companyIndustry: companyIndustry,
-      companyAddress: companyAddress,
-      legalityDocumentUrl: legalityDocumentUrl,
-      companyStatus: companyStatus,
+    await googleRoleStore.clearPendingRole();
+
+    return AuthSessionResolution.complete(
+      AuthUser(
+        id: penggunaRow[PenggunaColumns.penggunaId]?.toString() ?? user.id,
+        email: user.email ??
+            penggunaRow[PenggunaColumns.email]?.toString() ??
+            '',
+        role: role,
+        isActive: isActive,
+        fullName: fullName,
+        pelamarId: pelamarId,
+        phone: phone,
+        companyId: companyId,
+        companyName: companyName,
+        companyEmail: companyEmail,
+        companyPhone: companyPhone,
+        companyIndustry: companyIndustry,
+        companyAddress: companyAddress,
+        legalityDocumentUrl: legalityDocumentUrl,
+        companyStatus: companyStatus,
+      ),
     );
   }
 }
