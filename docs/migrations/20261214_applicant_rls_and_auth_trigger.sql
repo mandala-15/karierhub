@@ -1,55 +1,12 @@
 -- =============================================================================
 -- KarierHub — Kebijakan RLS Pelamar/Pengguna & Trigger Auto-Create auth.users
 -- Jalankan seluruh blok ini di Supabase Dashboard -> SQL Editor.
--- Idempoten (aman dijalankan berulang kali).
+-- Idempoten (aman dijalankan berulang kali tanpa mengubah return type fungsi
+-- helper RLS yang sudah ada: get_my_role(), get_my_pelamar_id(), get_my_perusahaan_id()).
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 1. Helper Functions RLS (SECURITY DEFINER agar tidak memicu rekursi RLS)
--- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.get_my_role()
-RETURNS text
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT peran::text
-  FROM public.pengguna
-  WHERE pengguna_id = auth.uid()
-  LIMIT 1;
-$$;
-
-CREATE OR REPLACE FUNCTION public.get_my_pelamar_id()
-RETURNS uuid
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT id_pelamar
-  FROM public.pelamar
-  WHERE pengguna_id = auth.uid()
-  LIMIT 1;
-$$;
-
-CREATE OR REPLACE FUNCTION public.get_my_perusahaan_id()
-RETURNS uuid
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT perusahaan_id
-  FROM public.perusahaan
-  WHERE pengguna_id = auth.uid()
-  LIMIT 1;
-$$;
-
--- -----------------------------------------------------------------------------
--- 2. Trigger on_auth_user_created pada auth.users
---    Otomatis membuat baris dasar di public.pengguna saat registrasi Email
---    maupun Google OAuth (pengaman tambahan agar RLS tidak pernah gagal).
+-- 1. Trigger on_auth_user_created pada auth.users + Backfill akun Google lama
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
 RETURNS trigger
@@ -108,8 +65,6 @@ CREATE TRIGGER on_auth_user_created
   FOR EACH ROW
   EXECUTE FUNCTION public.handle_new_auth_user();
 
--- Backfill: pastikan akun auth.users yang sudah terlanjur login Google
--- tetapi belum punya baris di public.pengguna langsung dibuatkan sekarang.
 INSERT INTO public.pengguna (pengguna_id, nama_lengkap, email, peran, status_aktif)
 SELECT
   u.id,
@@ -135,7 +90,7 @@ WHERE p.pengguna_id IS NULL
 ON CONFLICT (pengguna_id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
--- 3. RLS Policy: public.pengguna
+-- 2. RLS Policy: public.pengguna
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.pengguna ENABLE ROW LEVEL SECURITY;
 
@@ -146,7 +101,7 @@ CREATE POLICY "pengguna_select_own_or_admin"
   TO authenticated
   USING (
     pengguna_id = auth.uid()
-    OR public.get_my_role() = 'super_admin'
+    OR public.get_my_role()::text = 'super_admin'
   );
 
 DROP POLICY IF EXISTS "pengguna_insert_own" ON public.pengguna;
@@ -166,15 +121,15 @@ CREATE POLICY "pengguna_update_own_or_admin"
   TO authenticated
   USING (
     pengguna_id = auth.uid()
-    OR public.get_my_role() = 'super_admin'
+    OR public.get_my_role()::text = 'super_admin'
   )
   WITH CHECK (
     (pengguna_id = auth.uid() AND peran::text IN ('pelamar', 'hrd'))
-    OR public.get_my_role() = 'super_admin'
+    OR public.get_my_role()::text = 'super_admin'
   );
 
 -- -----------------------------------------------------------------------------
--- 4. RLS Policy: public.pelamar
+-- 3. RLS Policy: public.pelamar
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.pelamar ENABLE ROW LEVEL SECURITY;
 
@@ -185,7 +140,7 @@ CREATE POLICY "pelamar_select_own_or_staff"
   TO authenticated
   USING (
     pengguna_id = auth.uid()
-    OR public.get_my_role() IN ('hrd', 'super_admin')
+    OR public.get_my_role()::text IN ('hrd', 'super_admin')
   );
 
 DROP POLICY IF EXISTS "pelamar_insert_own" ON public.pelamar;
@@ -204,8 +159,7 @@ CREATE POLICY "pelamar_update_own"
   WITH CHECK (pengguna_id = auth.uid());
 
 -- -----------------------------------------------------------------------------
--- 5. RLS Policy: Tabel Detail Profil Pelamar
---    (pendidikan_pelamar, pengalaman_pelamar, keahlian_pelamar)
+-- 4. RLS Policy: pendidikan_pelamar, pengalaman_pelamar, keahlian_pelamar
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.pendidikan_pelamar ENABLE ROW LEVEL SECURITY;
 
@@ -216,7 +170,7 @@ CREATE POLICY "pendidikan_select_own_or_staff"
   TO authenticated
   USING (
     pelamar_id = public.get_my_pelamar_id()
-    OR public.get_my_role() IN ('hrd', 'super_admin')
+    OR public.get_my_role()::text IN ('hrd', 'super_admin')
   );
 
 DROP POLICY IF EXISTS "pendidikan_insert_own" ON public.pendidikan_pelamar;
@@ -250,7 +204,7 @@ CREATE POLICY "pengalaman_select_own_or_staff"
   TO authenticated
   USING (
     pelamar_id = public.get_my_pelamar_id()
-    OR public.get_my_role() IN ('hrd', 'super_admin')
+    OR public.get_my_role()::text IN ('hrd', 'super_admin')
   );
 
 DROP POLICY IF EXISTS "pengalaman_insert_own" ON public.pengalaman_pelamar;
@@ -284,7 +238,7 @@ CREATE POLICY "keahlian_select_own_or_staff"
   TO authenticated
   USING (
     pelamar_id = public.get_my_pelamar_id()
-    OR public.get_my_role() IN ('hrd', 'super_admin')
+    OR public.get_my_role()::text IN ('hrd', 'super_admin')
   );
 
 DROP POLICY IF EXISTS "keahlian_insert_own" ON public.keahlian_pelamar;
@@ -310,7 +264,7 @@ CREATE POLICY "keahlian_delete_own"
   USING (pelamar_id = public.get_my_pelamar_id());
 
 -- -----------------------------------------------------------------------------
--- 6. RLS Policy: public.lamaran (Riwayat Lamaran, Melamar, & Tarik Lamaran)
+-- 5. RLS Policy: public.lamaran (Riwayat Lamaran, Melamar, & Tarik Lamaran)
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.lamaran ENABLE ROW LEVEL SECURITY;
 
@@ -326,7 +280,7 @@ CREATE POLICY "lamaran_select_own_or_company_or_admin"
       FROM public.lowongan_pekerjaan
       WHERE perusahaan_id = public.get_my_perusahaan_id()
     )
-    OR public.get_my_role() = 'super_admin'
+    OR public.get_my_role()::text = 'super_admin'
   );
 
 DROP POLICY IF EXISTS "lamaran_insert_own" ON public.lamaran;
@@ -348,7 +302,7 @@ CREATE POLICY "lamaran_update_own_or_company_or_admin"
       FROM public.lowongan_pekerjaan
       WHERE perusahaan_id = public.get_my_perusahaan_id()
     )
-    OR public.get_my_role() = 'super_admin'
+    OR public.get_my_role()::text = 'super_admin'
   )
   WITH CHECK (
     pelamar_id = public.get_my_pelamar_id()
@@ -357,7 +311,7 @@ CREATE POLICY "lamaran_update_own_or_company_or_admin"
       FROM public.lowongan_pekerjaan
       WHERE perusahaan_id = public.get_my_perusahaan_id()
     )
-    OR public.get_my_role() = 'super_admin'
+    OR public.get_my_role()::text = 'super_admin'
   );
 
 DROP POLICY IF EXISTS "lamaran_delete_own_submitted" ON public.lamaran;
@@ -371,7 +325,7 @@ CREATE POLICY "lamaran_delete_own_submitted"
   );
 
 -- -----------------------------------------------------------------------------
--- 7. RLS Policy: Storage bucket cv_pelamar (Unggah & Baca CV PDF)
+-- 6. RLS Policy: Storage bucket cv_pelamar (Unggah & Baca CV PDF)
 -- -----------------------------------------------------------------------------
 DROP POLICY IF EXISTS "cv_pelamar_insert_own" ON storage.objects;
 CREATE POLICY "cv_pelamar_insert_own"
@@ -402,6 +356,6 @@ CREATE POLICY "cv_pelamar_select_authenticated"
     bucket_id = 'cv_pelamar'
     AND (
       (storage.foldername(name))[1] = auth.uid()::text
-      OR public.get_my_role() IN ('hrd', 'super_admin')
+      OR public.get_my_role()::text IN ('hrd', 'super_admin')
     )
   );
