@@ -1,28 +1,65 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:karierhub/core/theme/app_colors.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Provides role-specific Light and Dark themes for KarierHub.
+///
+/// Themes are cached lazily so switching views or reading tokens never rebuilds
+/// [ThemeData] or re-triggers font loading work.
 class AppTheme {
   const AppTheme._();
 
+  static ThemeData? _applicantTheme;
+  static ThemeData? _hrdTheme;
+  static ThemeData? _superAdminTheme;
+
   /// Light Mode theme for Pelamar (Teal `#0D7A72`).
-  static ThemeData get applicantTheme => _buildLightTheme(
+  static ThemeData get applicantTheme => _applicantTheme ??= _buildLightTheme(
         primary: AppColors.applicantPrimary,
         primaryContainer: AppColors.applicantPrimaryContainer,
         onPrimaryContainer: AppColors.applicantOnPrimaryContainer,
       );
 
   /// Light Mode theme for HRD (Green `#1E7E45`).
-  static ThemeData get hrdTheme => _buildLightTheme(
+  static ThemeData get hrdTheme => _hrdTheme ??= _buildLightTheme(
         primary: AppColors.hrdPrimary,
         primaryContainer: AppColors.hrdPrimaryContainer,
         onPrimaryContainer: AppColors.hrdOnPrimaryContainer,
       );
 
   /// Dark Mode theme for Super Admin (`#0B1120` bg, `#111827` card, `#F59E0B` accent).
-  static ThemeData get superAdminTheme {
+  static ThemeData get superAdminTheme =>
+      _superAdminTheme ??= _buildSuperAdminTheme();
+
+  static TextTheme _buildTextTheme(
+    TextTheme base, {
+    required Color textColor,
+  }) {
+    // On Flutter Web, avoid multi-weight runtime HTTP TTF fetches that stall
+    // first paint and trigger repeated CanvasKit relayouts.
+    if (kIsWeb) {
+      return base.apply(
+        fontFamily: 'Segoe UI',
+        fontFamilyFallback: const [
+          'Plus Jakarta Sans',
+          'Inter',
+          'Roboto',
+          'sans-serif',
+        ],
+        bodyColor: textColor,
+        displayColor: textColor,
+      );
+    }
+
+    return GoogleFonts.plusJakartaSansTextTheme(base).apply(
+      bodyColor: textColor,
+      displayColor: textColor,
+    );
+  }
+
+  static ThemeData _buildSuperAdminTheme() {
     final base = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
@@ -43,9 +80,9 @@ class AppTheme {
       error: AppColors.errorDark,
     );
 
-    final textTheme = GoogleFonts.plusJakartaSansTextTheme(base.textTheme).apply(
-      bodyColor: AppColors.superAdminTextPrimary,
-      displayColor: AppColors.superAdminTextPrimary,
+    final textTheme = _buildTextTheme(
+      base.textTheme,
+      textColor: AppColors.superAdminTextPrimary,
     );
 
     return base.copyWith(
@@ -186,9 +223,9 @@ class AppTheme {
       error: AppColors.errorLight,
     );
 
-    final textTheme = GoogleFonts.plusJakartaSansTextTheme(base.textTheme).apply(
-      bodyColor: AppColors.lightTextPrimary,
-      displayColor: AppColors.lightTextPrimary,
+    final textTheme = _buildTextTheme(
+      base.textTheme,
+      textColor: AppColors.lightTextPrimary,
     );
 
     return base.copyWith(

@@ -37,6 +37,13 @@ class AppAuthException implements Exception {
           originalError: error,
         );
       }
+      if (lower.contains('provider is not enabled') ||
+          lower.contains('unsupported provider')) {
+        return AppAuthException(
+          'Pendaftaran dengan Google belum diaktifkan pada proyek Supabase. Aktifkan Google OAuth di Dashboard Supabase atau daftar dengan email.',
+          originalError: error,
+        );
+      }
       if (lower.contains('rate limit') || lower.contains('too many requests')) {
         return AppAuthException(
           'Terlalu banyak percobaan. Tunggu beberapa saat lalu coba lagi.',
@@ -44,6 +51,20 @@ class AppAuthException implements Exception {
         );
       }
       return AppAuthException(error.message, originalError: error);
+    }
+
+    if (error is StorageException) {
+      final lower = error.message.toLowerCase();
+      if (lower.contains('bucket') && lower.contains('not found')) {
+        return AppAuthException(
+          'Bucket penyimpanan "dokumen_legalitas" belum tersedia di Supabase Storage. Jalankan skrip migrasi SQL terlebih dahulu.',
+          originalError: error,
+        );
+      }
+      return AppAuthException(
+        'Gagal mengunggah dokumen legalitas: ${error.message}',
+        originalError: error,
+      );
     }
 
     if (error is PostgrestException) {

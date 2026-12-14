@@ -10,7 +10,8 @@ import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:karierhub/features/auth/presentation/pages/hrd_pending_page.dart';
 import 'package:karierhub/features/auth/presentation/pages/login_page.dart';
-import 'package:karierhub/features/auth/presentation/pages/register_page.dart';
+import 'package:karierhub/features/auth/presentation/pages/register_applicant_page.dart';
+import 'package:karierhub/features/auth/presentation/pages/register_company_page.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_applicants_page.dart';
 import 'package:karierhub/features/hrd/presentation/pages/hrd_dashboard_page.dart';
@@ -29,8 +30,10 @@ String? resolveAuthRedirect(AppAuthState authState, String location) {
   }
 
   final path = Uri.tryParse(location)?.path ?? location;
-  final isAuthRoute =
-      path == AppRoutes.login || path == AppRoutes.register;
+  final isAuthRoute = path == AppRoutes.login ||
+      path == AppRoutes.register ||
+      path == AppRoutes.registerApplicant ||
+      path == AppRoutes.registerCompany;
 
   if (!authState.isAuthenticated) {
     return isAuthRoute ? null : AppRoutes.login;
@@ -103,13 +106,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: 'register',
         builder: (context, state) {
           final roleParam = state.uri.queryParameters['role']?.toLowerCase();
-          final initialTabIndex = (roleParam == 'perusahaan' ||
-                  roleParam == 'hrd' ||
-                  roleParam == 'company')
-              ? 1
-              : 0;
-          return RegisterPage(initialTabIndex: initialTabIndex);
+          final isCompany = roleParam == 'perusahaan' ||
+              roleParam == 'hrd' ||
+              roleParam == 'company';
+          return isCompany
+              ? const RegisterCompanyPage()
+              : const RegisterApplicantPage();
         },
+      ),
+      GoRoute(
+        path: AppRoutes.registerApplicant,
+        name: 'registerApplicant',
+        builder: (context, state) => const RegisterApplicantPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.registerCompany,
+        name: 'registerCompany',
+        builder: (context, state) => const RegisterCompanyPage(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>

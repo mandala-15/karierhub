@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -17,6 +19,7 @@ import 'package:karierhub/features/auth/domain/app_auth_state.dart';
 import 'package:karierhub/features/auth/domain/auth_user.dart';
 import 'package:karierhub/features/auth/domain/company_status.dart';
 import 'package:karierhub/features/auth/domain/user_role.dart';
+import 'package:karierhub/features/auth/presentation/pages/register_company_page.dart';
 import 'package:karierhub/features/auth/providers/auth_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show AuthException, LocalStorage;
@@ -76,6 +79,78 @@ class _FakeAuthRepository extends AuthRepository {
   String? lastUpdatedPassword;
   bool signedOutAfterUpdate = false;
   bool? lastRememberMe;
+  int googleSignInCount = 0;
+  Map<String, dynamic>? lastRegisteredApplicant;
+  Map<String, dynamic>? lastRegisteredCompany;
+
+  @override
+  Future<AuthRegistrationOutcome> registerPelamar({
+    required String namaLengkap,
+    required String email,
+    required String noHp,
+    required String password,
+  }) async {
+    lastRegisteredApplicant = {
+      'namaLengkap': namaLengkap,
+      'email': email,
+      'noHp': noHp,
+      'password': password,
+    };
+    return AuthRegistrationOutcome(
+      user: AuthUser(
+        id: 'new-pelamar-1',
+        email: email,
+        role: UserRole.applicant,
+        fullName: namaLengkap,
+        phone: noHp,
+      ),
+      hasActiveSession: false,
+    );
+  }
+
+  @override
+  Future<void> signInWithGoogleAsApplicant() async {
+    googleSignInCount++;
+  }
+
+  @override
+  Future<AuthRegistrationOutcome> registerPerusahaan({
+    required String namaPerusahaan,
+    required String bidangIndustri,
+    required String emailPerusahaan,
+    required String telepon,
+    required String alamatPerusahaan,
+    required String password,
+    String? namaPicHrd,
+    Uint8List? dokumenLegalitasBytes,
+    String? dokumenLegalitasFileName,
+  }) async {
+    lastRegisteredCompany = {
+      'namaPerusahaan': namaPerusahaan,
+      'bidangIndustri': bidangIndustri,
+      'emailPerusahaan': emailPerusahaan,
+      'telepon': telepon,
+      'alamatPerusahaan': alamatPerusahaan,
+      'password': password,
+      'dokumenLegalitasFileName': dokumenLegalitasFileName,
+      'dokumenLegalitasBytesLength': dokumenLegalitasBytes?.length ?? 0,
+    };
+    return AuthRegistrationOutcome(
+      user: AuthUser(
+        id: 'new-company-1',
+        email: emailPerusahaan,
+        role: UserRole.hrd,
+        fullName: namaPerusahaan,
+        companyName: namaPerusahaan,
+        companyEmail: emailPerusahaan,
+        companyPhone: telepon,
+        companyIndustry: bidangIndustri,
+        companyAddress: alamatPerusahaan,
+        companyStatus: CompanyStatus.pending,
+      ),
+      hasActiveSession: false,
+    );
+  }
 
   @override
   Future<AuthUser> loginWithEmail({
@@ -513,9 +588,12 @@ void main() {
       );
     });
 
-    testWidgets('renders Login page and navigates to separate Pelamar & Perusahaan registration links', (
+    testWidgets('renders Login page and navigates to separate Pelamar & Perusahaan registration pages', (
       WidgetTester tester,
     ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
       await tester.pumpWidget(
         const ProviderScope(
           child: KarierHubApp(),
@@ -529,19 +607,27 @@ void main() {
       expect(find.text('Daftar Pelamar'), findsOneWidget);
       expect(find.text('Daftar Perusahaan'), findsOneWidget);
 
-      // Direct link to Pelamar registration opens Pelamar tab
+      // Direct link to dedicated Pelamar registration page (/register/pelamar)
       await tester.tap(find.byKey(const Key('login_register_applicant_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Daftar Akun KarierHub'), findsOneWidget);
-      expect(find.text('Pelamar'), findsOneWidget);
-      expect(find.text('Perusahaan (HRD)'), findsOneWidget);
-      expect(find.text('Nama Lengkap'), findsOneWidget);
+      expect(find.text('Daftar Pelamar'), findsOneWidget);
+      expect(find.text('Mulai perjalanan kariermu bersama kami!'), findsOneWidget);
+      expect(find.byKey(const Key('applicant_register_name_field')), findsOneWidget);
+      expect(find.byKey(const Key('applicant_register_email_field')), findsOneWidget);
+      expect(find.byKey(const Key('applicant_register_phone_field')), findsOneWidget);
+      expect(find.byKey(const Key('applicant_register_password_field')), findsOneWidget);
+      expect(find.byKey(const Key('applicant_register_confirm_password_field')), findsOneWidget);
+      expect(find.byKey(const Key('applicant_register_terms_checkbox')), findsOneWidget);
+      expect(find.text('Daftar Sekarang'), findsOneWidget);
+      expect(find.text('Daftar dengan Google'), findsOneWidget);
 
-      // Return to Login and test direct link to Perusahaan registration
-      final backToLoginFinder = find.text('Masuk');
-      await tester.ensureVisible(backToLoginFinder);
-      await tester.tap(backToLoginFinder);
+      // Return to Login and navigate to dedicated Perusahaan registration page (/register/perusahaan)
+      final backToLoginFromApplicant = find.byKey(
+        const Key('applicant_register_login_link'),
+      );
+      await tester.ensureVisible(backToLoginFromApplicant);
+      await tester.tap(backToLoginFromApplicant);
       await tester.pumpAndSettle();
 
       expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
@@ -549,12 +635,260 @@ void main() {
       await tester.tap(find.byKey(const Key('login_register_company_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Daftar Akun KarierHub'), findsOneWidget);
-      expect(find.text('Nama Perusahaan'), findsOneWidget);
-      expect(find.text('Bidang Industri'), findsOneWidget);
-      expect(find.text('Nama PIC HRD'), findsOneWidget);
-      expect(find.text('Email Kerja'), findsOneWidget);
+      expect(find.text('Daftar Perusahaan'), findsWidgets);
+      expect(
+        find.text('Bergabung sebagai Perusahaan di KarierHub'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('company_register_name_field')), findsOneWidget);
+      expect(find.byKey(const Key('company_register_email_field')), findsOneWidget);
+      expect(find.byKey(const Key('company_register_phone_field')), findsOneWidget);
+      expect(find.byKey(const Key('company_register_industry_dropdown')), findsOneWidget);
+      expect(find.byKey(const Key('company_register_address_field')), findsOneWidget);
+      expect(find.byKey(const Key('company_register_document_dropzone')), findsOneWidget);
+      expect(find.byKey(const Key('company_register_terms_checkbox')), findsOneWidget);
     });
+
+    testWidgets(
+      'Applicant registration validates fields, consent, Google button, and submits cleanly',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 960));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeRepo = _FakeAuthRepository();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeRepo),
+            ],
+            child: const KarierHubApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('login_register_applicant_button')));
+        await tester.pumpAndSettle();
+
+        // Trigger Google OAuth button
+        final googleBtn = find.byKey(const Key('applicant_register_google_button'));
+        await tester.ensureVisible(googleBtn);
+        await tester.tap(googleBtn);
+        await tester.pumpAndSettle();
+        expect(fakeRepo.googleSignInCount, 1);
+
+        // Fill form with mismatched confirm password & unchecked terms
+        await tester.enterText(
+          find.byKey(const Key('applicant_register_name_field')),
+          'Budi Santoso',
+        );
+        await tester.enterText(
+          find.byKey(const Key('applicant_register_email_field')),
+          'budi@email.com',
+        );
+        await tester.enterText(
+          find.byKey(const Key('applicant_register_phone_field')),
+          '081234567890',
+        );
+        await tester.enterText(
+          find.byKey(const Key('applicant_register_password_field')),
+          'rahasia123',
+        );
+        await tester.enterText(
+          find.byKey(const Key('applicant_register_confirm_password_field')),
+          'beda12345',
+        );
+
+        final submitBtn = find.byKey(const Key('applicant_register_submit_button'));
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Konfirmasi kata sandi tidak sama'), findsOneWidget);
+        expect(
+          find.textContaining('menyetujui Syarat & Ketentuan'),
+          findsOneWidget,
+        );
+        expect(fakeRepo.lastRegisteredApplicant, isNull);
+
+        // Fix confirm password & check terms consent
+        await tester.enterText(
+          find.byKey(const Key('applicant_register_confirm_password_field')),
+          'rahasia123',
+        );
+        final termsBox = find.byKey(const Key('applicant_register_terms_checkbox'));
+        await tester.ensureVisible(termsBox);
+        expect(tester.widget<Checkbox>(termsBox).value, isFalse);
+        await tester.tap(termsBox);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Checkbox>(termsBox).value, isTrue);
+
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.lastRegisteredApplicant?['namaLengkap'], 'Budi Santoso');
+        expect(fakeRepo.lastRegisteredApplicant?['email'], 'budi@email.com');
+        expect(fakeRepo.lastRegisteredApplicant?['noHp'], '081234567890');
+        expect(
+          find.textContaining('Pendaftaran pelamar berhasil'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Company registration validates legality document & terms, uploads file, and submits cleanly',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1100));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final fakeRepo = _FakeAuthRepository();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(fakeRepo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.applicantTheme,
+              home: RegisterCompanyPage(
+                documentPicker: () async => PickedLegalityDocument(
+                  fileName: 'nib_pt_nusantara.pdf',
+                  bytes: Uint8List.fromList([1, 2, 3, 4, 5]),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('company_register_name_field')),
+          'PT Nusantara Teknologi',
+        );
+        await tester.enterText(
+          find.byKey(const Key('company_register_email_field')),
+          'hrd@nusantara.co.id',
+        );
+        await tester.enterText(
+          find.byKey(const Key('company_register_phone_field')),
+          '081122334455',
+        );
+
+        await tester.tap(
+          find.byKey(const Key('company_register_industry_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Teknologi Informasi').last);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('company_register_address_field')),
+          'Jl. Sudirman No. 10, Jakarta Selatan',
+        );
+        await tester.enterText(
+          find.byKey(const Key('company_register_password_field')),
+          'company1234',
+        );
+        await tester.enterText(
+          find.byKey(const Key('company_register_confirm_password_field')),
+          'company1234',
+        );
+
+        // Submitting without legality document and terms shows validation errors
+        final submitBtn = find.byKey(const Key('company_register_submit_button'));
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Dokumen legalitas perusahaan wajib diunggah'),
+          findsOneWidget,
+        );
+        expect(fakeRepo.lastRegisteredCompany, isNull);
+
+        // Pick legality document and check terms
+        final dropzone = find.byKey(
+          const Key('company_register_document_dropzone'),
+        );
+        await tester.ensureVisible(dropzone);
+        await tester.tap(dropzone);
+        await tester.pumpAndSettle();
+        expect(find.text('nib_pt_nusantara.pdf'), findsOneWidget);
+
+        final termsBox = find.byKey(const Key('company_register_terms_checkbox'));
+        await tester.ensureVisible(termsBox);
+        expect(tester.widget<Checkbox>(termsBox).value, isFalse);
+        await tester.tap(termsBox);
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          fakeRepo.lastRegisteredCompany?['namaPerusahaan'],
+          'PT Nusantara Teknologi',
+        );
+        expect(
+          fakeRepo.lastRegisteredCompany?['emailPerusahaan'],
+          'hrd@nusantara.co.id',
+        );
+        expect(fakeRepo.lastRegisteredCompany?['telepon'], '081122334455');
+        expect(
+          fakeRepo.lastRegisteredCompany?['bidangIndustri'],
+          'Teknologi Informasi',
+        );
+        expect(
+          fakeRepo.lastRegisteredCompany?['alamatPerusahaan'],
+          'Jl. Sudirman No. 10, Jakarta Selatan',
+        );
+        expect(
+          fakeRepo.lastRegisteredCompany?['dokumenLegalitasFileName'],
+          'nib_pt_nusantara.pdf',
+        );
+        expect(
+          fakeRepo.lastRegisteredCompany?['dokumenLegalitasBytesLength'],
+          5,
+        );
+      },
+    );
+
+    testWidgets(
+      'Login page renders responsively with zero scrolling across mobile, compact laptop, and desktop viewports',
+      (WidgetTester tester) async {
+        final viewports = <Size>[
+          const Size(360, 640), // mobile portrait
+          const Size(800, 600), // compact laptop
+          const Size(1440, 900), // wide desktop
+        ];
+
+        for (final size in viewports) {
+          await tester.binding.setSurfaceSize(size);
+          await tester.pumpWidget(
+            const ProviderScope(
+              child: KarierHubApp(),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(SingleChildScrollView), findsNothing);
+          expect(find.text('KarierHub'), findsOneWidget);
+          expect(find.text('Masuk'), findsOneWidget);
+          expect(find.text('Ingat saya'), findsOneWidget);
+          expect(
+            find.byKey(const Key('login_register_applicant_button')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('login_register_company_button')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        }
+
+        await tester.binding.setSurfaceSize(null);
+      },
+    );
 
     testWidgets(
       'Login Remember Me checkbox passes opt-in session persistence flag to AuthRepository',

@@ -57,21 +57,35 @@ class _SuperAdminAuditLogsPageState
       color: AppColors.superAdminAccent,
       backgroundColor: AppColors.superAdminCard,
       onRefresh: () => ref.read(superAdminAuditLogsProvider.notifier).refresh(),
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1200),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final horizontalPadding = constraints.maxWidth > 1240
+              ? (constraints.maxWidth - 1200) / 2
+              : 20.0;
+          final sliverPadding = EdgeInsets.fromLTRB(
+            horizontalPadding,
+            20,
+            horizontalPadding,
+            20,
+          );
+
+          return CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  sliverPadding.left,
+                  sliverPadding.top,
+                  sliverPadding.right,
+                  16,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                         Wrap(
                           spacing: 12,
                           runSpacing: 12,
@@ -313,100 +327,113 @@ class _SuperAdminAuditLogsPageState
                             ],
                           ),
                         ],
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                logsAsync.when(
-                  loading: () => const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 48),
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.superAdminAccent,
+                        ],
                       ),
                     ),
                   ),
-                  error: (error, _) => Card(
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  sliverPadding.left,
+                  0,
+                  sliverPadding.right,
+                  sliverPadding.bottom,
+                ),
+                sliver: logsAsync.when(
+                  loading: () => const SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        children: [
-                          const Icon(
-                            Icons.error_outline_rounded,
-                            size: 36,
-                            color: AppColors.errorDark,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            error.toString(),
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(
-                                  color: AppColors.superAdminTextSecondary,
-                                ),
-                          ),
-                          const SizedBox(height: 14),
-                          FilledButton.icon(
-                            onPressed: () => ref
-                                .read(superAdminAuditLogsProvider.notifier)
-                                .refresh(),
-                            icon: const Icon(Icons.refresh_rounded, size: 18),
-                            label: const Text('Coba Lagi'),
-                          ),
-                        ],
+                      padding: EdgeInsets.symmetric(vertical: 48),
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.superAdminAccent,
+                        ),
+                      ),
+                    ),
+                  ),
+                  error: (error, _) => SliverToBoxAdapter(
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 36,
+                              color: AppColors.errorDark,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              error.toString(),
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                    color: AppColors.superAdminTextSecondary,
+                                  ),
+                            ),
+                            const SizedBox(height: 14),
+                            FilledButton.icon(
+                              onPressed: () => ref
+                                  .read(superAdminAuditLogsProvider.notifier)
+                                  .refresh(),
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                   data: (logs) {
                     if (logs.isEmpty) {
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 44,
-                            horizontal: 20,
-                          ),
-                          child: Column(
-                            children: [
-                              const Icon(
-                                Icons.history_toggle_off_rounded,
-                                size: 42,
-                                color: AppColors.superAdminTextSecondary,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                hasActiveFilters
-                                    ? 'Tidak Ada Log yang Sesuai Filter'
-                                    : 'Belum Ada Aktivitas Audit Tercatat',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                hasActiveFilters
-                                    ? 'Ubah kata kunci pencarian, jenis aktivitas, atau rentang waktu.'
-                                    : 'Setiap aksi verifikasi tenant dan perubahan keamanan akan muncul di sini.',
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: AppColors.superAdminTextSecondary,
-                                    ),
-                              ),
-                            ],
+                      return SliverToBoxAdapter(
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 44,
+                              horizontal: 20,
+                            ),
+                            child: Column(
+                              children: [
+                                const Icon(
+                                  Icons.history_toggle_off_rounded,
+                                  size: 42,
+                                  color: AppColors.superAdminTextSecondary,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  hasActiveFilters
+                                      ? 'Tidak Ada Log yang Sesuai Filter'
+                                      : 'Belum Ada Aktivitas Audit Tercatat',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  hasActiveFilters
+                                      ? 'Ubah kata kunci pencarian, jenis aktivitas, atau rentang waktu.'
+                                      : 'Setiap aksi verifikasi tenant dan perubahan keamanan akan muncul di sini.',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color:
+                                            AppColors.superAdminTextSecondary,
+                                      ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );
                     }
 
-                    return ListView.separated(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
+                    return SliverList.separated(
                       itemCount: logs.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) =>
@@ -414,10 +441,10 @@ class _SuperAdminAuditLogsPageState
                     );
                   },
                 ),
-              ],
-            ),
-          ),
-        ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

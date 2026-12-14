@@ -114,317 +114,384 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final authState = ref.watch(authControllerProvider);
-    final isLoading = authState.isSubmitting || authState.isInitializing;
+    final isLoading = ref.watch(
+      authControllerProvider.select(
+        (s) => s.isSubmitting || s.isInitializing,
+      ),
+    );
+    final errorMessage = ref.watch(
+      authControllerProvider.select((s) => s.errorMessage),
+    );
 
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 48,
-                              height: 48,
-                              decoration: BoxDecoration(
-                                color: colorScheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Icon(
-                                Icons.work_outline_rounded,
-                                color: colorScheme.onPrimaryContainer,
-                                size: 26,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+        child: LayoutBuilder(
+          builder: (context, viewport) {
+            final isCompactHeight = viewport.maxHeight < 680;
+            final isCompactWidth = viewport.maxWidth < 480;
+            final outerPadH = isCompactWidth ? 16.0 : 24.0;
+            final outerPadV = isCompactHeight ? 12.0 : 20.0;
+            final cardPad = isCompactHeight ? 20.0 : 26.0;
+            final gapSm = isCompactHeight ? 8.0 : 12.0;
+            final gapMd = isCompactHeight ? 12.0 : 16.0;
+            final availableWidth =
+                (viewport.maxWidth - outerPadH * 2).clamp(280.0, 460.0);
+
+            return Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: outerPadH,
+                vertical: outerPadV,
+              ),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: SizedBox(
+                    width: availableWidth,
+                    child: Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(cardPad),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
                                 children: [
-                                  Text(
-                                    'KarierHub',
-                                    style:
-                                        theme.textTheme.headlineSmall?.copyWith(
-                                      fontWeight: FontWeight.w800,
+                                  Container(
+                                    width: isCompactHeight ? 42 : 46,
+                                    height: isCompactHeight ? 42 : 46,
+                                    decoration: BoxDecoration(
+                                      color: colorScheme.primaryContainer,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(
+                                      Icons.work_outline_rounded,
+                                      color: colorScheme.onPrimaryContainer,
+                                      size: isCompactHeight ? 22 : 25,
                                     ),
                                   ),
-                                  Text(
-                                    'Portal Rekrutmen Multi-Tenant',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        Text(
-                          'Masuk ke Akun Anda',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Gunakan email dan password terdaftar untuk Pelamar, HRD Perusahaan, atau Super Admin.',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        if (authState.errorMessage != null) ...[
-                          const SizedBox(height: 14),
-                          _ErrorBanner(message: authState.errorMessage!),
-                        ],
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _emailController,
-                          enabled: !isLoading,
-                          keyboardType: TextInputType.emailAddress,
-                          textInputAction: TextInputAction.next,
-                          autofillHints: const [AutofillHints.email],
-                          decoration: const InputDecoration(
-                            labelText: 'Email',
-                            hintText: 'nama@perusahaan.com',
-                            prefixIcon: Icon(Icons.email_outlined),
-                          ),
-                          validator: _validateEmail,
-                          onChanged: (_) => ref
-                              .read(authControllerProvider.notifier)
-                              .clearError(),
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _passwordController,
-                          enabled: !isLoading,
-                          obscureText: _obscurePassword,
-                          textInputAction: TextInputAction.done,
-                          autofillHints: const [AutofillHints.password],
-                          onFieldSubmitted: (_) => _submit(),
-                          decoration: InputDecoration(
-                            labelText: 'Password',
-                            hintText: 'Masukkan password',
-                            prefixIcon: const Icon(Icons.lock_outline_rounded),
-                            suffixIcon: IconButton(
-                              onPressed: isLoading
-                                  ? null
-                                  : () {
-                                      setState(() {
-                                        _obscurePassword = !_obscurePassword;
-                                      });
-                                    },
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined,
-                              ),
-                              tooltip: _obscurePassword
-                                  ? 'Tampilkan password'
-                                  : 'Sembunyikan password',
-                            ),
-                          ),
-                          validator: _validatePassword,
-                          onChanged: (_) => ref
-                              .read(authControllerProvider.notifier)
-                              .clearError(),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Tooltip(
-                                message:
-                                    'Pertahankan sesi login dengan token aman di perangkat ini.',
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: isLoading
-                                      ? null
-                                      : () {
-                                          setState(() {
-                                            _rememberMe =
-                                                !_isRememberMeEnabled;
-                                          });
-                                        },
-                                  child: Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 4),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        SizedBox(
-                                          height: 24,
-                                          width: 24,
-                                          child: Checkbox(
-                                            key: const Key(
-                                              'login_remember_me_checkbox',
-                                            ),
-                                            tristate: false,
-                                            value: _isRememberMeEnabled,
-                                            onChanged: isLoading
-                                                ? null
-                                                : (value) {
-                                                    setState(() {
-                                                      _rememberMe =
-                                                          value ?? false;
-                                                    });
-                                                  },
-                                            materialTapTargetSize:
-                                                MaterialTapTargetSize
-                                                    .shrinkWrap,
-                                            visualDensity:
-                                                VisualDensity.compact,
+                                        Text(
+                                          'KarierHub',
+                                          style: (isCompactHeight
+                                                  ? theme.textTheme.titleLarge
+                                                  : theme
+                                                      .textTheme.headlineSmall)
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w800,
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Flexible(
-                                          child: Text(
-                                            'Ingat saya',
-                                            style: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                              color: colorScheme.onSurface,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
+                                        Text(
+                                          'Portal Rekrutmen Multi-Tenant',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
+                                ],
+                              ),
+                              SizedBox(height: gapMd),
+                              Text(
+                                'Masuk ke Akun Anda',
+                                style: (isCompactHeight
+                                        ? theme.textTheme.titleMedium
+                                        : theme.textTheme.titleLarge)
+                                    ?.copyWith(
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                            ),
-                            TextButton(
-                              onPressed: isLoading
-                                  ? null
-                                  : _openForgotPasswordDialog,
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
+                              const SizedBox(height: 4),
+                              Text(
+                                'Gunakan email dan password terdaftar untuk Pelamar, HRD Perusahaan, atau Super Admin.',
+                                style: (isCompactHeight
+                                        ? theme.textTheme.bodySmall
+                                        : theme.textTheme.bodyMedium)
+                                    ?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
                                 ),
-                                minimumSize: const Size(0, 32),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              child: const Text('Lupa Kata Sandi?'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton(
-                          onPressed: isLoading ? null : _submit,
-                          child: isLoading
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.2,
-                                    color: Colors.white,
+                              if (errorMessage != null) ...[
+                                SizedBox(height: gapSm),
+                                _ErrorBanner(message: errorMessage),
+                              ],
+                              SizedBox(height: gapMd),
+                              TextFormField(
+                                controller: _emailController,
+                                enabled: !isLoading,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.email],
+                                decoration: InputDecoration(
+                                  isDense: isCompactHeight,
+                                  labelText: 'Email',
+                                  hintText: 'nama@perusahaan.com',
+                                  prefixIcon: const Icon(Icons.email_outlined),
+                                ),
+                                validator: _validateEmail,
+                                onChanged: (_) => ref
+                                    .read(authControllerProvider.notifier)
+                                    .clearError(),
+                              ),
+                              SizedBox(height: gapSm),
+                              TextFormField(
+                                controller: _passwordController,
+                                enabled: !isLoading,
+                                obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.done,
+                                autofillHints: const [AutofillHints.password],
+                                onFieldSubmitted: (_) => _submit(),
+                                decoration: InputDecoration(
+                                  isDense: isCompactHeight,
+                                  labelText: 'Password',
+                                  hintText: 'Masukkan password',
+                                  prefixIcon:
+                                      const Icon(Icons.lock_outline_rounded),
+                                  suffixIcon: IconButton(
+                                    onPressed: isLoading
+                                        ? null
+                                        : () {
+                                            setState(() {
+                                              _obscurePassword =
+                                                  !_obscurePassword;
+                                            });
+                                          },
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                    ),
+                                    tooltip: _obscurePassword
+                                        ? 'Tampilkan password'
+                                        : 'Sembunyikan password',
                                   ),
-                                )
-                              : const Text('Masuk'),
-                        ),
-                        const SizedBox(height: 14),
-                        const Divider(),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Belum punya akun? Daftar sesuai peran Anda:',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
+                                ),
+                                validator: _validatePassword,
+                                onChanged: (_) => ref
+                                    .read(authControllerProvider.notifier)
+                                    .clearError(),
+                              ),
+                              SizedBox(height: isCompactHeight ? 6 : 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Tooltip(
+                                      message:
+                                          'Pertahankan sesi login dengan token aman di perangkat ini.',
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: isLoading
+                                            ? null
+                                            : () {
+                                                setState(() {
+                                                  _rememberMe =
+                                                      !_isRememberMeEnabled;
+                                                });
+                                              },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 2,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              SizedBox(
+                                                height: 22,
+                                                width: 22,
+                                                child: Checkbox(
+                                                  key: const Key(
+                                                    'login_remember_me_checkbox',
+                                                  ),
+                                                  tristate: false,
+                                                  value: _isRememberMeEnabled,
+                                                  onChanged: isLoading
+                                                      ? null
+                                                      : (value) {
+                                                          setState(() {
+                                                            _rememberMe =
+                                                                value ?? false;
+                                                          });
+                                                        },
+                                                  materialTapTargetSize:
+                                                      MaterialTapTargetSize
+                                                          .shrinkWrap,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Flexible(
+                                                child: Text(
+                                                  'Ingat saya',
+                                                  style: theme
+                                                      .textTheme.bodyMedium
+                                                      ?.copyWith(
+                                                    color:
+                                                        colorScheme.onSurface,
+                                                  ),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: isLoading
+                                        ? null
+                                        : _openForgotPasswordDialog,
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      minimumSize: const Size(0, 30),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text('Lupa Kata Sandi?'),
+                                  ),
+                                ],
+                              ),
+                              SizedBox(height: gapSm),
+                              FilledButton(
+                                onPressed: isLoading ? null : _submit,
+                                style: isCompactHeight
+                                    ? FilledButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 18,
+                                          vertical: 12,
+                                        ),
+                                      )
+                                    : null,
+                                child: isLoading
+                                    ? const SizedBox(
+                                        height: 20,
+                                        width: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Text('Masuk'),
+                              ),
+                              SizedBox(height: gapSm),
+                              const Divider(height: 1),
+                              SizedBox(height: gapSm),
+                              Text(
+                                'Belum punya akun? Daftar sesuai peran Anda:',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              SizedBox(height: isCompactHeight ? 8 : 10),
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final buttonPadding = EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: isCompactHeight ? 10 : 12,
+                                  );
+                                  final applicantButton = OutlinedButton.icon(
+                                    key: const Key(
+                                      'login_register_applicant_button',
+                                    ),
+                                    onPressed: isLoading
+                                        ? null
+                                        : () {
+                                            ref
+                                                .read(
+                                                  authControllerProvider
+                                                      .notifier,
+                                                )
+                                                .clearError();
+                                            context
+                                                .go(AppRoutes.registerApplicant);
+                                          },
+                                    style: OutlinedButton.styleFrom(
+                                      padding: buttonPadding,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.person_add_alt_1_outlined,
+                                      size: 17,
+                                    ),
+                                    label: const Text('Daftar Pelamar'),
+                                  );
+
+                                  final companyButton = OutlinedButton.icon(
+                                    key: const Key(
+                                      'login_register_company_button',
+                                    ),
+                                    onPressed: isLoading
+                                        ? null
+                                        : () {
+                                            ref
+                                                .read(
+                                                  authControllerProvider
+                                                      .notifier,
+                                                )
+                                                .clearError();
+                                            context
+                                                .go(AppRoutes.registerCompany);
+                                          },
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppColors.hrdPrimary,
+                                      side: BorderSide(
+                                        color: AppColors.hrdPrimary
+                                            .withValues(alpha: 0.45),
+                                      ),
+                                      padding: buttonPadding,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.business_center_outlined,
+                                      size: 17,
+                                    ),
+                                    label: const Text('Daftar Perusahaan'),
+                                  );
+
+                                  if (constraints.maxWidth >= 320) {
+                                    return Row(
+                                      children: [
+                                        Expanded(child: applicantButton),
+                                        const SizedBox(width: 10),
+                                        Expanded(child: companyButton),
+                                      ],
+                                    );
+                                  }
+
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      applicantButton,
+                                      const SizedBox(height: 8),
+                                      companyButton,
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        LayoutBuilder(
-                          builder: (context, constraints) {
-                            final applicantButton = OutlinedButton.icon(
-                              key: const Key('login_register_applicant_button'),
-                              onPressed: isLoading
-                                  ? null
-                                  : () {
-                                      ref
-                                          .read(authControllerProvider.notifier)
-                                          .clearError();
-                                      context.go(AppRoutes.registerApplicant);
-                                    },
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 12,
-                                ),
-                              ),
-                              icon: const Icon(
-                                Icons.person_add_alt_1_outlined,
-                                size: 18,
-                              ),
-                              label: const Text('Daftar Pelamar'),
-                            );
-
-                            final companyButton = OutlinedButton.icon(
-                              key: const Key('login_register_company_button'),
-                              onPressed: isLoading
-                                  ? null
-                                  : () {
-                                      ref
-                                          .read(authControllerProvider.notifier)
-                                          .clearError();
-                                      context.go(AppRoutes.registerCompany);
-                                    },
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.hrdPrimary,
-                                side: BorderSide(
-                                  color: AppColors.hrdPrimary
-                                      .withValues(alpha: 0.45),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 12,
-                                ),
-                              ),
-                              icon: const Icon(
-                                Icons.business_center_outlined,
-                                size: 18,
-                              ),
-                              label: const Text('Daftar Perusahaan'),
-                            );
-
-                            if (constraints.maxWidth >= 340) {
-                              return Row(
-                                children: [
-                                  Expanded(child: applicantButton),
-                                  const SizedBox(width: 10),
-                                  Expanded(child: companyButton),
-                                ],
-                              );
-                            }
-
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                applicantButton,
-                                const SizedBox(height: 10),
-                                companyButton,
-                              ],
-                            );
-                          },
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );

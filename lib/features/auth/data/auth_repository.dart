@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:karierhub/core/config/remember_me_local_storage.dart';
 import 'package:karierhub/core/constants/supabase_tables.dart';
 import 'package:karierhub/features/auth/data/auth_exception.dart';
@@ -91,6 +93,8 @@ class AuthRepository {
     final trimmedPhone = noHp.trim();
 
     try {
+      await sessionStorage?.setPersistSessionEnabled(true);
+      final consentAt = DateTime.now().toUtc().toIso8601String();
       final response = await client.auth.signUp(
         email: trimmedEmail,
         password: password,
@@ -98,6 +102,7 @@ class AuthRepository {
           PenggunaColumns.peran: UserRole.applicant.dbValue,
           PenggunaColumns.namaLengkap: trimmedName,
           PelamarColumns.telepon: trimmedPhone,
+          PenggunaColumns.setujuSyaratPada: consentAt,
         },
       );
 
@@ -114,6 +119,7 @@ class AuthRepository {
         namaLengkap: trimmedName,
         email: trimmedEmail,
         role: UserRole.applicant,
+        setujuSyaratPada: consentAt,
       );
 
       final pelamarPayload = {
@@ -150,22 +156,47 @@ class AuthRepository {
     }
   }
 
+  /// Initiates Google OAuth registration/sign-in for Applicant (`pelamar`).
+  Future<void> signInWithGoogleAsApplicant() async {
+    final client = _requireClient();
+    try {
+      await sessionStorage?.setPersistSessionEnabled(true);
+      await client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        authScreenLaunchMode: LaunchMode.platformDefault,
+      );
+    } catch (error) {
+      throw AppAuthException.fromError(error);
+    }
+  }
+
   /// Registers a new Company HRD (`hrd`) in Supabase Auth, `pengguna`,
-  /// and `perusahaan` (`nama_perusahaan`, `industri`, `status: 'pending'`).
+  /// and `perusahaan` (`nama_perusahaan`, `email_perusahaan`, `telepon`,
+  /// `industri`, `alamat`, `url_dokumen_legalitas`, `status: 'pending'`).
   Future<AuthRegistrationOutcome> registerPerusahaan({
     required String namaPerusahaan,
     required String bidangIndustri,
-    required String namaPicHrd,
-    required String emailKerja,
+    required String emailPerusahaan,
+    required String telepon,
+    required String alamatPerusahaan,
     required String password,
+    String? namaPicHrd,
+    Uint8List? dokumenLegalitasBytes,
+    String? dokumenLegalitasFileName,
   }) async {
     final client = _requireClient();
     final trimmedCompany = namaPerusahaan.trim();
     final trimmedIndustry = bidangIndustri.trim();
-    final trimmedPic = namaPicHrd.trim();
-    final trimmedEmail = emailKerja.trim();
+    final trimmedEmail = emailPerusahaan.trim();
+    final trimmedPhone = telepon.trim();
+    final trimmedAddress = alamatPerusahaan.trim();
+    final trimmedPic = (namaPicHrd != null && namaPicHrd.trim().isNotEmpty)
+        ? namaPicHrd.trim()
+        : trimmedCompany;
 
     try {
+      await sessionStorage?.setPersistSessionEnabled(true);
+      final consentAt = DateTime.now().toUtc().toIso8601String();
       final response = await client.auth.signUp(
         email: trimmedEmail,
         password: password,
@@ -174,7 +205,11 @@ class AuthRepository {
           PenggunaColumns.namaLengkap: trimmedPic,
           'nama_pic_hrd': trimmedPic,
           PerusahaanColumns.namaPerusahaan: trimmedCompany,
+          PerusahaanColumns.emailPerusahaan: trimmedEmail,
+          PerusahaanColumns.telepon: trimmedPhone,
           PerusahaanColumns.industri: trimmedIndustry,
+          PerusahaanColumns.alamat: trimmedAddress,
+          PenggunaColumns.setujuSyaratPada: consentAt,
         },
       );
 
@@ -191,22 +226,48 @@ class AuthRepository {
         namaLengkap: trimmedPic,
         email: trimmedEmail,
         role: UserRole.hrd,
+        setujuSyaratPada: consentAt,
       );
 
-      final companyPayload = {
+      String? legalityDocumentUrl;
+      if (dokumenLegalitasBytes != null &&
+          dokumenLegalitasBytes.isNotEmpty &&
+          dokumenLegalitasFileName != null &&
+          dokumenLegalitasFileName.trim().isNotEmpty &&
+          response.session != null) {
+        legalityDocumentUrl = await _uploadLegalityDocument(
+          client: client,
+          penggunaId: user.id,
+          bytes: dokumenLegalitasBytes,
+          fileName: dokumenLegalitasFileName,
+        );
+      }
+
+      final companyPayload = <String, dynamic>{
         PerusahaanColumns.penggunaId: user.id,
         PerusahaanColumns.namaPerusahaan: trimmedCompany,
+        PerusahaanColumns.emailPerusahaan: trimmedEmail,
+        PerusahaanColumns.telepon: trimmedPhone,
         PerusahaanColumns.industri: trimmedIndustry,
+        PerusahaanColumns.alamat: trimmedAddress,
+        PerusahaanColumns.urlDokumenLegalitas: ?legalityDocumentUrl,
         PerusahaanColumns.status: CompanyStatus.pending.dbValue,
       };
 
-      final companyRow = await _insertOrUpdateByPenggunaId(
+      final fallbackPayload = <String, dynamic>{
+        PerusahaanColumns.penggunaId: user.id,
+        PerusahaanColumns.namaPerusahaan: trimmedCompany,
+        PerusahaanColumns.industri: trimmedIndustry,
+        PerusahaanColumns.alamat: trimmedAddress,
+        PerusahaanColumns.urlDokumenLegalitas: ?legalityDocumentUrl,
+        PerusahaanColumns.status: CompanyStatus.pending.dbValue,
+      };
+
+      final companyRow = await _insertOrUpdateCompanyWithFallback(
         client: client,
-        table: SupabaseTables.perusahaan,
         penggunaId: user.id,
-        payload: companyPayload,
-        selectColumns:
-            '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.status}',
+        fullPayload: companyPayload,
+        fallbackPayload: fallbackPayload,
       );
 
       final authUser = AuthUser(
@@ -217,7 +278,12 @@ class AuthRepository {
         fullName: trimmedPic,
         companyId: companyRow?[PerusahaanColumns.perusahaanId]?.toString(),
         companyName: trimmedCompany,
+        companyEmail: trimmedEmail,
+        companyPhone: trimmedPhone,
         companyIndustry: trimmedIndustry,
+        companyAddress: trimmedAddress,
+        legalityDocumentUrl: legalityDocumentUrl ??
+            companyRow?[PerusahaanColumns.urlDokumenLegalitas]?.toString(),
         companyStatus: CompanyStatus.pending,
       );
 
@@ -341,18 +407,103 @@ class AuthRepository {
     required String namaLengkap,
     required String email,
     required UserRole role,
+    String? setujuSyaratPada,
   }) async {
+    final fullPayload = <String, dynamic>{
+      PenggunaColumns.penggunaId: penggunaId,
+      PenggunaColumns.namaLengkap: namaLengkap.trim(),
+      PenggunaColumns.email: email,
+      PenggunaColumns.peran: role.dbValue,
+      PenggunaColumns.statusAktif: true,
+      PenggunaColumns.setujuSyaratPada: ?setujuSyaratPada,
+    };
+
     try {
-      await client.from(SupabaseTables.pengguna).insert({
-        PenggunaColumns.penggunaId: penggunaId,
-        PenggunaColumns.namaLengkap: namaLengkap.trim(),
-        PenggunaColumns.email: email,
-        PenggunaColumns.peran: role.dbValue,
-        PenggunaColumns.statusAktif: true,
-      });
+      await client.from(SupabaseTables.pengguna).insert(fullPayload);
     } on PostgrestException catch (error) {
-      // Ignore duplicate key if pengguna row already exists for this user.
-      if (error.code != '23505') rethrow;
+      if (error.code == '23505') return;
+      if (_isMissingColumnError(error) &&
+          fullPayload.containsKey(PenggunaColumns.setujuSyaratPada)) {
+        final fallbackPayload = Map<String, dynamic>.from(fullPayload)
+          ..remove(PenggunaColumns.setujuSyaratPada);
+        try {
+          await client.from(SupabaseTables.pengguna).insert(fallbackPayload);
+        } on PostgrestException catch (fallbackError) {
+          if (fallbackError.code != '23505') rethrow;
+        }
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  bool _isMissingColumnError(PostgrestException error) {
+    final code = error.code?.toUpperCase() ?? '';
+    final msg = error.message.toLowerCase();
+    return code == 'PGRST204' ||
+        code == '42703' ||
+        msg.contains('could not find') && msg.contains('column');
+  }
+
+  Future<String> _uploadLegalityDocument({
+    required SupabaseClient client,
+    required String penggunaId,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final sanitizedName = fileName
+        .trim()
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final lower = sanitizedName.toLowerCase();
+    final contentType = lower.endsWith('.png')
+        ? 'image/png'
+        : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+            ? 'image/jpeg'
+            : 'application/pdf';
+    final storagePath =
+        '$penggunaId/legalitas_${DateTime.now().millisecondsSinceEpoch}_$sanitizedName';
+
+    await client.storage.from(SupabaseBuckets.dokumenLegalitas).uploadBinary(
+          storagePath,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: contentType,
+            upsert: true,
+          ),
+        );
+
+    return client.storage
+        .from(SupabaseBuckets.dokumenLegalitas)
+        .getPublicUrl(storagePath);
+  }
+
+  Future<Map<String, dynamic>?> _insertOrUpdateCompanyWithFallback({
+    required SupabaseClient client,
+    required String penggunaId,
+    required Map<String, dynamic> fullPayload,
+    required Map<String, dynamic> fallbackPayload,
+  }) async {
+    const baseSelectColumns =
+        '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.alamat}, ${PerusahaanColumns.urlDokumenLegalitas}, ${PerusahaanColumns.status}';
+    try {
+      return await _insertOrUpdateByPenggunaId(
+        client: client,
+        table: SupabaseTables.perusahaan,
+        penggunaId: penggunaId,
+        payload: fullPayload,
+        selectColumns: baseSelectColumns,
+      );
+    } on PostgrestException catch (error) {
+      if (_isMissingColumnError(error)) {
+        return await _insertOrUpdateByPenggunaId(
+          client: client,
+          table: SupabaseTables.perusahaan,
+          penggunaId: penggunaId,
+          payload: fallbackPayload,
+          selectColumns: baseSelectColumns,
+        );
+      }
+      rethrow;
     }
   }
 
@@ -386,13 +537,56 @@ class AuthRepository {
   }
 
   Future<AuthUser> _fetchUserProfile(SupabaseClient client, User user) async {
-    final penggunaRow = await client
+    var penggunaRow = await client
         .from(SupabaseTables.pengguna)
         .select(
           '${PenggunaColumns.penggunaId}, ${PenggunaColumns.namaLengkap}, ${PenggunaColumns.email}, ${PenggunaColumns.peran}, ${PenggunaColumns.statusAktif}',
         )
         .eq(PenggunaColumns.penggunaId, user.id)
         .maybeSingle();
+
+    // Auto-provision Google / OAuth applicant accounts on first sign-in.
+    final authProvider = user.appMetadata['provider']?.toString().toLowerCase();
+    if (penggunaRow == null &&
+        authProvider != null &&
+        authProvider != 'email') {
+      final oauthName = (user.userMetadata?['full_name'] ??
+              user.userMetadata?['name'] ??
+              user.email?.split('@').first ??
+              'Pelamar KarierHub')
+          .toString()
+          .trim();
+      final oauthEmail = user.email ?? '';
+
+      await _insertPenggunaIfMissing(
+        client: client,
+        penggunaId: user.id,
+        namaLengkap: oauthName,
+        email: oauthEmail,
+        role: UserRole.applicant,
+        setujuSyaratPada: DateTime.now().toUtc().toIso8601String(),
+      );
+
+      await _insertOrUpdateByPenggunaId(
+        client: client,
+        table: SupabaseTables.pelamar,
+        penggunaId: user.id,
+        payload: {
+          PelamarColumns.penggunaId: user.id,
+          PelamarColumns.namaLengkap: oauthName,
+        },
+        selectColumns:
+            '${PelamarColumns.idPelamar}, ${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}',
+      );
+
+      penggunaRow = await client
+          .from(SupabaseTables.pengguna)
+          .select(
+            '${PenggunaColumns.penggunaId}, ${PenggunaColumns.namaLengkap}, ${PenggunaColumns.email}, ${PenggunaColumns.peran}, ${PenggunaColumns.statusAktif}',
+          )
+          .eq(PenggunaColumns.penggunaId, user.id)
+          .maybeSingle();
+    }
 
     if (penggunaRow == null) {
       throw const AppAuthException(
@@ -422,7 +616,11 @@ class AuthRepository {
     String? phone;
     String? companyId;
     String? companyName;
+    String? companyEmail;
+    String? companyPhone;
     String? companyIndustry;
+    String? companyAddress;
+    String? legalityDocumentUrl;
     CompanyStatus? companyStatus;
 
     if (role == UserRole.applicant) {
@@ -441,7 +639,7 @@ class AuthRepository {
       final companyRow = await client
           .from(SupabaseTables.perusahaan)
           .select(
-            '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.status}',
+            '${PerusahaanColumns.perusahaanId}, ${PerusahaanColumns.namaPerusahaan}, ${PerusahaanColumns.industri}, ${PerusahaanColumns.alamat}, ${PerusahaanColumns.urlDokumenLegalitas}, ${PerusahaanColumns.status}',
           )
           .eq(PerusahaanColumns.penggunaId, user.id)
           .maybeSingle();
@@ -449,8 +647,15 @@ class AuthRepository {
       companyId = companyRow?[PerusahaanColumns.perusahaanId]?.toString();
       companyName = companyRow?[PerusahaanColumns.namaPerusahaan]?.toString() ??
           user.userMetadata?[PerusahaanColumns.namaPerusahaan]?.toString();
+      companyEmail = user.email ??
+          user.userMetadata?[PerusahaanColumns.emailPerusahaan]?.toString();
+      companyPhone = user.userMetadata?[PerusahaanColumns.telepon]?.toString();
       companyIndustry = companyRow?[PerusahaanColumns.industri]?.toString() ??
           user.userMetadata?[PerusahaanColumns.industri]?.toString();
+      companyAddress = companyRow?[PerusahaanColumns.alamat]?.toString() ??
+          user.userMetadata?[PerusahaanColumns.alamat]?.toString();
+      legalityDocumentUrl =
+          companyRow?[PerusahaanColumns.urlDokumenLegalitas]?.toString();
       companyStatus = CompanyStatus.fromDbValue(
         companyRow?[PerusahaanColumns.status]?.toString(),
       );
@@ -468,7 +673,11 @@ class AuthRepository {
       phone: phone,
       companyId: companyId,
       companyName: companyName,
+      companyEmail: companyEmail,
+      companyPhone: companyPhone,
       companyIndustry: companyIndustry,
+      companyAddress: companyAddress,
+      legalityDocumentUrl: legalityDocumentUrl,
       companyStatus: companyStatus,
     );
   }

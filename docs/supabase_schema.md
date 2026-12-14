@@ -10,6 +10,7 @@ Dokumen ini menjadi acuan tunggal nama tabel dan nama kolom asli di Supabase unt
 | `email` | `character varying` | Email pengguna |
 | `peran` | `USER-DEFINED` | Enum peran (`pelamar`, `hrd`, `super_admin`) |
 | `status_aktif` | `boolean` | Status aktif akun |
+| `setuju_syarat_pada` | `timestamp with time zone` | Waktu pengguna menyetujui Syarat & Ketentuan dan Kebijakan Privasi |
 | `dibuat_pada` | `timestamp with time zone` | Waktu dibuat |
 | `diperbarui_pada` | `timestamp with time zone` | Waktu diperbarui |
 
@@ -31,11 +32,13 @@ Dokumen ini menjadi acuan tunggal nama tabel dan nama kolom asli di Supabase unt
 | `perusahaan_id` | `uuid` | Primary Key |
 | `pengguna_id` | `uuid` | FK ke `pengguna.pengguna_id` |
 | `nama_perusahaan` | `character varying` | Nama perusahaan tenant |
+| `email_perusahaan` | `character varying` | Email resmi perusahaan |
+| `telepon` | `character varying` | Nomor telepon perusahaan |
 | `url_logo` | `text` | URL logo perusahaan |
 | `industri` | `character varying` | Bidang industri |
 | `alamat` | `text` | Alamat perusahaan |
 | `deskripsi` | `text` | Deskripsi perusahaan |
-| `url_dokumen_legalitas` | `text` | URL dokumen legalitas |
+| `url_dokumen_legalitas` | `text` | URL dokumen legalitas (bucket `dokumen_legalitas`) |
 | `status` | `USER-DEFINED` (`status_perusahaan`) | Enum status verifikasi (`pending`, `approved`, dll.) |
 | `dibuat_pada` | `timestamp with time zone` | Waktu dibuat |
 | `diperbarui_pada` | `timestamp with time zone` | Waktu diperbarui |

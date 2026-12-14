@@ -19,6 +19,7 @@ class SupabaseBuckets {
   const SupabaseBuckets._();
 
   static const String cvPelamar = 'cv_pelamar';
+  static const String dokumenLegalitas = 'dokumen_legalitas';
 }
 
 class PenggunaColumns {
@@ -29,6 +30,7 @@ class PenggunaColumns {
   static const String email = 'email';
   static const String peran = 'peran';
   static const String statusAktif = 'status_aktif';
+  static const String setujuSyaratPada = 'setuju_syarat_pada';
   static const String dibuatPada = 'dibuat_pada';
   static const String diperbaruiPada = 'diperbarui_pada';
 }
@@ -52,6 +54,8 @@ class PerusahaanColumns {
   static const String perusahaanId = 'perusahaan_id';
   static const String penggunaId = 'pengguna_id';
   static const String namaPerusahaan = 'nama_perusahaan';
+  static const String emailPerusahaan = 'email_perusahaan';
+  static const String telepon = 'telepon';
   static const String urlLogo = 'url_logo';
   static const String industri = 'industri';
   static const String alamat = 'alamat';

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:karierhub/core/config/supabase_config.dart';
@@ -31,6 +32,10 @@ class AuthController extends Notifier<AppAuthState> {
     _authSubscription = _repository.onAuthStateChange.listen((authState) {
       if (authState.event == AuthChangeEvent.signedOut) {
         state = const AppAuthState.unauthenticated();
+      } else if (authState.event == AuthChangeEvent.signedIn &&
+          !state.isAuthenticated &&
+          !state.isSubmitting) {
+        Future.microtask(_hydrateSession);
       }
     });
 
@@ -155,22 +160,56 @@ class AuthController extends Notifier<AppAuthState> {
     }
   }
 
+  /// Starts Google OAuth registration/sign-in flow for Applicant (`pelamar`).
+  Future<bool> registerWithGoogle() async {
+    state = state.copyWith(isSubmitting: true, clearError: true);
+    try {
+      await _repository.signInWithGoogleAsApplicant();
+      if (!ref.mounted) return true;
+      state = state.copyWith(isSubmitting: false);
+      return true;
+    } on AppAuthException catch (error) {
+      if (!ref.mounted) return false;
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: error.message,
+      );
+      return false;
+    } catch (error) {
+      if (!ref.mounted) return false;
+      final appError = AppAuthException.fromError(error);
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: appError.message,
+      );
+      return false;
+    }
+  }
+
   /// Registers a new Company HRD (`hrd`) account with initial `pending` status.
   Future<RegisterResult> registerPerusahaan({
     required String namaPerusahaan,
     required String bidangIndustri,
-    required String namaPicHrd,
-    required String emailKerja,
+    required String emailPerusahaan,
+    required String telepon,
+    required String alamatPerusahaan,
     required String password,
+    String? namaPicHrd,
+    Uint8List? dokumenLegalitasBytes,
+    String? dokumenLegalitasFileName,
   }) async {
     state = state.copyWith(isSubmitting: true, clearError: true);
     try {
       final outcome = await _repository.registerPerusahaan(
         namaPerusahaan: namaPerusahaan,
         bidangIndustri: bidangIndustri,
-        namaPicHrd: namaPicHrd,
-        emailKerja: emailKerja,
+        emailPerusahaan: emailPerusahaan,
+        telepon: telepon,
+        alamatPerusahaan: alamatPerusahaan,
         password: password,
+        namaPicHrd: namaPicHrd,
+        dokumenLegalitasBytes: dokumenLegalitasBytes,
+        dokumenLegalitasFileName: dokumenLegalitasFileName,
       );
       if (!ref.mounted) {
         return const RegisterResult(success: true);

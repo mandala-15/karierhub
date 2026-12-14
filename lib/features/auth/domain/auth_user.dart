@@ -14,7 +14,11 @@ class AuthUser {
     this.phone,
     this.companyId,
     this.companyName,
+    this.companyEmail,
+    this.companyPhone,
     this.companyIndustry,
+    this.companyAddress,
+    this.legalityDocumentUrl,
     this.companyStatus,
   });
 
@@ -45,8 +49,20 @@ class AuthUser {
   /// Maps to `perusahaan.nama_perusahaan`.
   final String? companyName;
 
+  /// Maps to `perusahaan.email_perusahaan`.
+  final String? companyEmail;
+
+  /// Maps to `perusahaan.telepon`.
+  final String? companyPhone;
+
   /// Maps to `perusahaan.industri`.
   final String? companyIndustry;
+
+  /// Maps to `perusahaan.alamat`.
+  final String? companyAddress;
+
+  /// Maps to `perusahaan.url_dokumen_legalitas`.
+  final String? legalityDocumentUrl;
 
   /// Maps to `perusahaan.status`.
   final CompanyStatus? companyStatus;
@@ -68,7 +84,11 @@ class AuthUser {
     String? phone,
     String? companyId,
     String? companyName,
+    String? companyEmail,
+    String? companyPhone,
     String? companyIndustry,
+    String? companyAddress,
+    String? legalityDocumentUrl,
     CompanyStatus? companyStatus,
   }) {
     return AuthUser(
@@ -81,7 +101,11 @@ class AuthUser {
       phone: phone ?? this.phone,
       companyId: companyId ?? this.companyId,
       companyName: companyName ?? this.companyName,
+      companyEmail: companyEmail ?? this.companyEmail,
+      companyPhone: companyPhone ?? this.companyPhone,
       companyIndustry: companyIndustry ?? this.companyIndustry,
+      companyAddress: companyAddress ?? this.companyAddress,
+      legalityDocumentUrl: legalityDocumentUrl ?? this.legalityDocumentUrl,
       companyStatus: companyStatus ?? this.companyStatus,
     );
   }
