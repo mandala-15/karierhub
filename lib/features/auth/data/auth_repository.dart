@@ -931,6 +931,12 @@ class AuthRepository {
               fullName.isEmpty ||
               phone == null ||
               phone.isEmpty)) {
+        final pendingRole = await googleRoleStore.readPendingRole();
+        // If the DB trigger pre-created public.pengguna but no pelamar profile
+        // exists yet, respect the origin page role (locked if from /register/*,
+        // selectable if from /login).
+        final lockedRole =
+            pelamarRow != null ? UserRole.applicant : pendingRole;
         return AuthSessionResolution.incomplete(
           PendingProfileSetup(
             userId: user.id,
@@ -939,7 +945,7 @@ class AuthRepository {
                 '',
             initialFullName: fullName,
             initialPhone: phone,
-            lockedRole: UserRole.applicant,
+            lockedRole: lockedRole,
           ),
         );
       }
@@ -1005,7 +1011,7 @@ class AuthRepository {
 
     return AuthSessionResolution.complete(
       AuthUser(
-        id: penggunaRow[PenggunaColumns.penggunaId]?.toString() ?? user.id,
+        id: user.id,
         email: user.email ??
             penggunaRow[PenggunaColumns.email]?.toString() ??
             '',

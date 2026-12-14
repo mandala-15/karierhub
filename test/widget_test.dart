@@ -282,6 +282,8 @@ class _FakeApplicantRepository extends ApplicantRepository {
   Future<ApplicantProfile> fetchApplicantProfile({
     required String penggunaId,
     String fallbackName = '',
+    String fallbackEmail = '',
+    String fallbackPhone = '',
   }) async =>
       profile;
 

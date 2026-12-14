@@ -169,6 +169,8 @@ class ApplicantProfileNotifier extends AsyncNotifier<ApplicantProfile?> {
     return repo.fetchApplicantProfile(
       penggunaId: user.id,
       fallbackName: user.fullName ?? '',
+      fallbackEmail: user.email,
+      fallbackPhone: user.phone ?? '',
     );
   }
 
@@ -180,6 +182,8 @@ class ApplicantProfileNotifier extends AsyncNotifier<ApplicantProfile?> {
       return ref.read(applicantRepositoryProvider).fetchApplicantProfile(
             penggunaId: user.id,
             fallbackName: user.fullName ?? '',
+            fallbackEmail: user.email,
+            fallbackPhone: user.phone ?? '',
           );
     });
   }

@@ -4,6 +4,7 @@ import 'package:karierhub/core/constants/supabase_tables.dart';
 import 'package:karierhub/features/applicant/domain/applicant_profile.dart';
 import 'package:karierhub/features/applicant/domain/job_application.dart';
 import 'package:karierhub/features/applicant/domain/job_vacancy.dart';
+import 'package:karierhub/features/auth/domain/user_role.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Domain-level error wrapper for Applicant data operations.
@@ -108,40 +109,45 @@ class ApplicantRepository {
     }
   }
 
+  /// Ensures a base row exists in `public.pengguna` and `public.pelamar` for
+  /// `auth.uid()` before loading profile details or applications.
+  ///
   /// Fetches the full candidate profile including education, experience, and skills.
   Future<ApplicantProfile> fetchApplicantProfile({
     required String penggunaId,
     String fallbackName = '',
+    String fallbackEmail = '',
+    String fallbackPhone = '',
   }) async {
     final client = _requireClient();
+    final authUser = client.auth.currentUser;
+    final effectiveUserId = authUser?.id ?? penggunaId;
+    final resolvedName = _resolveApplicantName(
+      fallbackName: fallbackName,
+      authUser: authUser,
+    );
+    final resolvedEmail = (authUser?.email?.trim().isNotEmpty == true)
+        ? authUser!.email!.trim()
+        : fallbackEmail.trim();
+    final resolvedPhone = fallbackPhone.trim().isNotEmpty
+        ? fallbackPhone.trim()
+        : (authUser?.userMetadata?[PelamarColumns.telepon]?.toString().trim() ??
+            '');
 
     try {
-      var pelamarRow = await client
-          .from(SupabaseTables.pelamar)
-          .select(
-            '${PelamarColumns.idPelamar}, ${PelamarColumns.penggunaId}, '
-            '${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}, '
-            '${PelamarColumns.biografi}, ${PelamarColumns.urlBerkasCv}',
-          )
-          .eq(PelamarColumns.penggunaId, penggunaId)
-          .maybeSingle();
+      await _ensurePenggunaExists(
+        client: client,
+        penggunaId: effectiveUserId,
+        namaLengkap: resolvedName,
+        email: resolvedEmail,
+      );
 
-      if (pelamarRow == null) {
-        final created = await client
-            .from(SupabaseTables.pelamar)
-            .insert({
-              PelamarColumns.penggunaId: penggunaId,
-              PelamarColumns.namaLengkap: fallbackName.trim(),
-              PelamarColumns.telepon: '',
-            })
-            .select(
-              '${PelamarColumns.idPelamar}, ${PelamarColumns.penggunaId}, '
-              '${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}, '
-              '${PelamarColumns.biografi}, ${PelamarColumns.urlBerkasCv}',
-            )
-            .single();
-        pelamarRow = created;
-      }
+      final pelamarRow = await _ensurePelamarExists(
+        client: client,
+        penggunaId: effectiveUserId,
+        namaLengkap: resolvedName,
+        telepon: resolvedPhone,
+      );
 
       final pelamarId = pelamarRow[PelamarColumns.idPelamar]?.toString() ?? '';
 
@@ -187,11 +193,11 @@ class ApplicantRepository {
           .toList();
 
       final domisili =
-          client.auth.currentUser?.userMetadata?['domisili']?.toString() ?? '';
+          authUser?.userMetadata?['domisili']?.toString() ?? '';
 
       return ApplicantProfile(
         idPelamar: pelamarId,
-        penggunaId: penggunaId,
+        penggunaId: effectiveUserId,
         namaLengkap: pelamarRow[PelamarColumns.namaLengkap]?.toString() ?? '',
         telepon: pelamarRow[PelamarColumns.telepon]?.toString() ?? '',
         domisili: domisili,
@@ -203,6 +209,92 @@ class ApplicantRepository {
       );
     } catch (error) {
       throw ApplicantRepositoryException.fromError(error);
+    }
+  }
+
+  String _resolveApplicantName({
+    required String fallbackName,
+    required User? authUser,
+  }) {
+    if (fallbackName.trim().isNotEmpty) return fallbackName.trim();
+    final metaName = (authUser?.userMetadata?[PenggunaColumns.namaLengkap] ??
+            authUser?.userMetadata?['full_name'] ??
+            authUser?.userMetadata?['name'])
+        ?.toString()
+        .trim();
+    if (metaName != null && metaName.isNotEmpty) return metaName;
+    final emailPrefix = authUser?.email?.split('@').first.trim();
+    if (emailPrefix != null && emailPrefix.isNotEmpty) return emailPrefix;
+    return 'Pelamar KarierHub';
+  }
+
+  Future<void> _ensurePenggunaExists({
+    required SupabaseClient client,
+    required String penggunaId,
+    required String namaLengkap,
+    required String email,
+  }) async {
+    final existing = await client
+        .from(SupabaseTables.pengguna)
+        .select(PenggunaColumns.penggunaId)
+        .eq(PenggunaColumns.penggunaId, penggunaId)
+        .maybeSingle();
+
+    if (existing != null) return;
+
+    try {
+      await client.from(SupabaseTables.pengguna).insert({
+        PenggunaColumns.penggunaId: penggunaId,
+        PenggunaColumns.namaLengkap: namaLengkap,
+        PenggunaColumns.email: email,
+        PenggunaColumns.peran: UserRole.applicant.dbValue,
+        PenggunaColumns.statusAktif: true,
+      });
+    } on PostgrestException catch (error) {
+      // Ignore duplicate key when row was concurrently created by auth trigger.
+      if (error.code != '23505') rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _ensurePelamarExists({
+    required SupabaseClient client,
+    required String penggunaId,
+    required String namaLengkap,
+    required String telepon,
+  }) async {
+    const selectColumns =
+        '${PelamarColumns.idPelamar}, ${PelamarColumns.penggunaId}, '
+        '${PelamarColumns.namaLengkap}, ${PelamarColumns.telepon}, '
+        '${PelamarColumns.biografi}, ${PelamarColumns.urlBerkasCv}';
+
+    final existing = await client
+        .from(SupabaseTables.pelamar)
+        .select(selectColumns)
+        .eq(PelamarColumns.penggunaId, penggunaId)
+        .maybeSingle();
+
+    if (existing != null) return existing;
+
+    try {
+      return await client
+          .from(SupabaseTables.pelamar)
+          .insert({
+            PelamarColumns.penggunaId: penggunaId,
+            PelamarColumns.namaLengkap: namaLengkap,
+            PelamarColumns.telepon: telepon,
+          })
+          .select(selectColumns)
+          .single();
+    } on PostgrestException catch (error) {
+      if (error.code == '23505') {
+        final fetched = await client
+            .from(SupabaseTables.pelamar)
+            .select(selectColumns)
+            .eq(PelamarColumns.penggunaId, penggunaId)
+            .single();
+        return fetched;
+      }
+      rethrow;
     }
   }
 
